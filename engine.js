@@ -212,7 +212,7 @@ function dayNumber(date) {
     Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000
   );
 }
-function replayData(records, mode = "score") {
+function replayData(records, mode = "score", granular = false) {
   const byDay = new Map();
   for (const e of [...records].sort((a, b) => a.date - b.date)) {
     const key = dayNumber(e.date);
@@ -227,6 +227,15 @@ function replayData(records, mode = "score") {
     previous,
     returns = 0,
     multi = 0;
+  function snapshot(date) {
+    const leaders = Array.from(values.values())
+      .sort(
+        (a, b) =>
+          b.value - a.value || a.title.localeCompare(b.title) || a.id - b.id,
+      )
+      .slice(0, 8);
+    frames.push({ date, leaders });
+  }
   for (const [day, items] of byDay) {
     streak = previous === day - 1 ? streak + 1 : 1;
     longest = Math.max(longest, streak);
@@ -240,20 +249,13 @@ function replayData(records, mode = "score") {
         const value =
           mode === "score" ? e.rating : (values.get(e.id)?.value || 0) + 1;
         values.set(e.id, { id: e.id, title: e.title, value });
+        if (granular) snapshot(e.date);
         changed = true;
       }
       seen.add(e.id);
     }
     if (seen.size > 1) multi++;
-    if (changed) {
-      const leaders = Array.from(values.values())
-        .sort(
-          (a, b) =>
-            b.value - a.value || a.title.localeCompare(b.title) || a.id - b.id,
-        )
-        .slice(0, 8);
-      frames.push({ date: items[0].date, leaders });
-    }
+    if (changed && !granular) snapshot(items[0].date);
   }
   return { frames, longest, returns, multi, days: byDay.size };
 }
@@ -284,3 +286,46 @@ function clashFrames(steps, rows, start, end) {
 }
 if (typeof module !== "undefined")
   Object.assign(module.exports, { dimensions, clashFrames });
+
+// Each pair trades places around its own crossing. Summing these small
+// moves lets a title pass several neighbours in sequence within one record.
+function raceTransition(before, after, base) {
+  const a = new Map(before.map((d, i) => [d.id, i]));
+  const b = new Map(after.map((d, i) => [d.id, i]));
+  const rows = [...after, ...before.filter((d) => !b.has(d.id))].map((d) => {
+    const from = a.get(d.id),
+      to = b.get(d.id);
+    return {
+      ...d,
+      from,
+      to,
+      first:
+        before[from]?.value ?? (before.length === 8 ? before[7].value : base),
+      last: after[to]?.value ?? (after.length === 8 ? after[7].value : base),
+      start: from ?? before.length + to,
+      end: to ?? after.length + from,
+      passes: [],
+    };
+  });
+  for (const row of rows) {
+    for (const other of rows) {
+      const direction = Math.sign(row.start - other.start);
+      if (direction * (row.end - other.end) >= 0) continue;
+      const gap = Math.abs(row.first - other.first),
+        total = gap + Math.abs(row.last - other.last);
+      const at = Math.max(0.12, Math.min(0.88, total ? gap / total : 0.5));
+      row.passes.push({ direction, at });
+    }
+    row.position = (t) => {
+      let rank = row.start;
+      for (const { direction, at } of row.passes) {
+        const f = Math.max(0, Math.min(1, (t - at) / 0.24 + 0.5));
+        rank -= direction * f * f * (3 - 2 * f);
+      }
+      return rank;
+    };
+  }
+  return rows;
+}
+if (typeof module !== "undefined")
+  module.exports.raceTransition = raceTransition;

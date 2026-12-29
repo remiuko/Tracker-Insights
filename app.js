@@ -200,9 +200,10 @@ function progress() {
         b = list[j];
       head.attr("display", a ? null : "none");
       if (!a) continue;
-      const yy = y(
-        b ? a.ch + ((b.ch - a.ch) * (t - a.date)) / (b.date - a.date) : a.ch,
-      );
+      const chapter = b
+        ? a.ch + ((b.ch - a.ch) * (t - a.date)) / (b.date - a.date)
+        : a.ch;
+      const yy = y(chapter);
       head.attr("transform", "translate(" + x(b ? t : a.date) + "," + yy + ")");
       if (!compact)
         labels.push({
@@ -214,7 +215,7 @@ function progress() {
             .text(
               (a.title.length > 18 ? a.title.slice(0, 16) + "…" : a.title) +
                 " · " +
-                a.ch,
+                (b ? +chapter.toFixed(1) : chapter),
             ),
         });
     }
@@ -835,7 +836,7 @@ if (embedded) {
 } else render();
 
 function replay() {
-  const info = replayData(events);
+  const info = replayData(events, "score", true);
   stat("Days logged", info.days, "In this period");
   stat("Longest streak", info.longest, "Consecutive logged days");
   stat("Multi-title days", info.multi, "Two or more titles logged");
@@ -886,7 +887,26 @@ function rankingRace(scores, clash) {
     .attr("step", 0.01)
     .attr("aria-label", "Ranking date");
   const label = player.append("output");
-  let frames, index, byScore, byClash;
+  const speed = player
+    .insert("select", "input")
+    .attr("aria-label", "Playback speed");
+  for (const n of [0.5, 1, 2, 4])
+    speed
+      .append("option")
+      .attr("value", n)
+      .text(n + "×");
+  speed.property("value", "1");
+  let frames, index, byScore, byClash, base, ceiling, durations;
+  const width = (v) => (v - base) / (ceiling - base);
+  const valueText = (v) =>
+    byClash
+      ? v.toFixed(1)
+      : byScore
+        ? fmt(v)
+        : Number.isInteger(v)
+          ? v
+          : v.toFixed(1);
+
   function stop() {
     cancelAnimationFrame(frame);
     frame = null;
@@ -907,49 +927,46 @@ function rankingRace(scores, clash) {
   function between(i) {
     const before = frames[i].leaders,
       after = frames[i + 1].leaders;
-    const a = new Map(before.map((d, k) => [d.id, k])),
-      b = new Map(after.map((d, k) => [d.id, k]));
-    const both = [...after, ...before.filter((d) => !b.has(d.id))];
+    const runners = raceTransition(before, after, base);
     const elements = board
       .selectAll(".runner")
-      .data(both, (d) => d.id)
+      .data(runners, (d) => d.id)
       .join(enterRunner);
+    tip(
+      elements,
+      (d) =>
+        d.title +
+        " · " +
+        (d.from === undefined ? "Entering" : valueText(d.first)) +
+        " → " +
+        (d.to === undefined ? "Leaving" : valueText(d.last)),
+    );
     const parts = elements.nodes().map((node) => {
       const d = node.__data__,
-        from = a.get(d.id),
-        to = b.get(d.id);
-      const left = before[from],
-        right = after[to];
-      const first = left?.value ?? right.value,
-        last = right?.value ?? left.value;
-      const bar = node.querySelector("i"),
+        bar = node.querySelector("i"),
         rank = node.querySelector("small"),
         text = node.querySelector("b");
       bar.style.background = colors[d.id % colors.length];
       node.querySelector("span").textContent = d.title;
-      const y0 = from ?? before.length,
-        y1 = to ?? after.length;
-      const w0 = left ? first / (byScore ? 10 : before[0].value) : 0;
-      const w1 = right ? last / (byScore ? 10 : after[0].value) : 0;
+      node.style.zIndex = d.last > d.first ? 2 : 1;
       return (t) => {
-        node.style.transform =
-          "translate3d(0," + 37 * (y0 + (y1 - y0) * t) + "px,0)";
-        node.style.opacity = !left ? t : !right ? 1 - t : 1;
-        bar.style.transform = "scaleX(" + (w0 + (w1 - w0) * t) + ")";
-        const n = t < 0.5 ? from : to;
-        rank.textContent = n === undefined ? "" : n + 1;
-        const v = first + (last - first) * t;
-        text.textContent = byClash
-          ? v.toFixed(1)
-          : byScore
-            ? fmt(v)
-            : Math.round(v);
+        const y = d.position(t);
+        node.style.transform = "translate3d(0," + 37 * y + "px,0)";
+        node.style.opacity =
+          d.from === undefined
+            ? Math.min(1, t * 4)
+            : d.to === undefined
+              ? Math.min(1, (1 - t) * 4)
+              : 1;
+        const v = d.first + (d.last - d.first) * t;
+        bar.style.transform = "scaleX(" + width(v) + ")";
+        rank.textContent = Math.round(y) + 1;
+        text.textContent = valueText(v);
       };
     });
     return (t) => {
       slider.property("value", i + t);
-      const eased = d3.easeCubicInOut(t);
-      for (const part of parts) part(eased);
+      for (const part of parts) part(t);
     };
   }
   function draw(i) {
@@ -958,10 +975,8 @@ function rankingRace(scores, clash) {
     paint = null;
     const step = frames[i];
     slider.property("value", i).attr("aria-valuetext", date(step.date));
-    label.text(
-      (byClash ? i + 1 + "/" + frames.length + " · " : "") + date(step.date),
-    );
-    const max = byScore ? 10 : step.leaders[0].value;
+    label.text(i + 1 + "/" + frames.length + " · " + date(step.date));
+
     const bars = board
       .selectAll(".runner")
       .data(step.leaders, (d) => d.id)
@@ -972,7 +987,7 @@ function rankingRace(scores, clash) {
     bars.select("span").text((d) => d.title);
     bars
       .select("i")
-      .style("transform", (d) => "scaleX(" + d.value / max + ")")
+      .style("transform", (d) => "scaleX(" + width(d.value) + ")")
       .style("background", (d) => colors[d.id % colors.length]);
     bars
       .select("b")
@@ -999,15 +1014,36 @@ function rankingRace(scores, clash) {
       ? clash
       : byScore
         ? scores
-        : replayData(events, "days").frames;
+        : replayData(events, "days", true).frames;
+    // Hold the domain still so an unchanged rival never shrinks as the leader gains.
+    const low = d3.min(frames, (f) => f.leaders.at(-1).value);
+    base = byClash ? Math.max(0, Math.floor((low - 20) / 20) * 20) : 0;
+    ceiling = byScore
+      ? 10
+      : Math.max(
+          base + 1,
+          Math.ceil(d3.max(frames, (f) => f.leaders[0].value)),
+        );
+    durations = frames.slice(1).map((f, i) => {
+      const old = frames[i].leaders;
+      const changed = f.leaders.some(
+        (d, k) => d.id !== old[k]?.id || d.value !== old[k]?.value,
+      );
+      return changed ? 1000 : 180;
+    });
     el.select("p").text(
       (byClash
         ? "Clash points after each duel, recalculated under the current rules for participating, fully rated titles."
         : byScore
           ? "Top eight by latest scored review within this period."
           : "Top eight by cumulative days logged per title in this period.") +
-        " Ties sort alphabetically." +
-        (frames.length === 1 ? " One recorded date available." : ""),
+        " Ties sort alphabetically. Bar scale " +
+        base +
+        "–" +
+        ceiling +
+        ". " +
+        (frames.length > 1 ? "Playback interpolates between records." : "") +
+        (frames.length === 1 ? " One record available." : ""),
     );
     board.style("height", frames.at(-1).leaders.length * 37 + "px");
     slider
@@ -1039,7 +1075,13 @@ function rankingRace(scores, clash) {
   });
   slider.on("input", () => {
     stop();
-    draw(Math.round(+slider.property("value")));
+    const v = +slider.property("value");
+    draw(reduced.matches ? Math.round(v) : Math.floor(v));
+    if (!reduced.matches && v > index) {
+      phase = v - index;
+      paint = between(index);
+      paint(phase);
+    }
   });
   button.on("click", () => {
     if (frame) return stop();
@@ -1048,12 +1090,17 @@ function rankingRace(scores, clash) {
     button.text("Ⅱ Pause");
     let last = performance.now();
     function tick(now) {
-      phase += Math.max(0, Math.min(80, now - last)) / 850;
+      let elapsed =
+        Math.max(0, Math.min(100, now - last)) *
+        Number(speed.property("value"));
       last = now;
-      if (phase >= 1) {
+      while (elapsed >= (1 - phase) * durations[index]) {
+        elapsed -= (1 - phase) * durations[index];
         draw(index + 1);
         if (index === frames.length - 1) return stop();
-      } else if (!reduced.matches) {
+      }
+      phase += elapsed / durations[index];
+      if (!reduced.matches) {
         if (!paint) paint = between(index);
         paint(phase);
       }

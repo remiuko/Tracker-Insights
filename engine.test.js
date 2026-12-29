@@ -138,3 +138,35 @@ const [covered] = library([
 ]);
 assert.equal(covered.events[0].ch, null);
 assert.equal(covered.events[0].coverage, "Ch. 0–200");
+
+{
+  const { raceTransition, replayData } = require("./engine");
+  const list = (values) =>
+    values
+      .map((value, id) => ({ value, id, title: String(id) }))
+      .sort((a, b) => b.value - a.value);
+  const before = list([9, 7, 5, 4]),
+    after = list([9, 7, 5, 10]);
+  const rows = raceTransition(before, after, 0);
+  assert.deepEqual(
+    rows.map((r) => r.position(0)),
+    [3, 0, 1, 2],
+  );
+  assert.deepEqual(
+    rows.map((r) => r.position(1)),
+    [0, 1, 2, 3],
+  );
+  assert.equal(rows[0].position(0.33), 2);
+  assert.equal(rows[0].position(0.66), 1);
+  const records = [6, 8].map((rating, i) => ({
+    title: "A",
+    rating,
+    id: 0,
+    date: new Date(2025, 1, 1, 12, i),
+  }));
+  assert.deepEqual(
+    replayData(records, "score", true).frames.map((f) => f.leaders[0].value),
+    [6, 8],
+  );
+  assert.equal(replayData(records, "days", true).frames.length, 1);
+}

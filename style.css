@@ -501,3 +501,26 @@ select {
     display: none;
   }
 }
+.race .runner b,
+.player output {
+  font-variant-numeric: tabular-nums;
+}
+.race .runner i {
+  height: 20px;
+  border-radius: 3px 6px 6px 3px;
+  box-shadow: inset -3px 0 #ffffff55;
+}
+.player select {
+  padding: 5px;
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .player {
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .player output {
+    max-width: none;
+    flex-basis: 100%;
+  }
+}
