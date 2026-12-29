@@ -12,8 +12,9 @@ const colors = [
 ];
 const date = d3.timeFormat("%d %b %Y"),
   month = d3.timeFormat("%b %Y");
-let rows = sample(),
-  demo = true,
+const embedded = parent !== window && location.search.includes("embed=1");
+let rows = embedded ? [] : sample(),
+  demo = !embedded,
   tab = 0,
   period = 12,
   frame,
@@ -543,6 +544,23 @@ function taste() {
   );
   if (!rows.length) return empty(el);
   const list = card("Library", "Current title scores out of 10");
+  const pick = surprise(rows);
+  card(
+    "Unexpected favourite",
+    pick
+      ? pick.title +
+          " scored " +
+          fmt(pick.rating) +
+          ", " +
+          fmt(pick.diff) +
+          " points above your other " +
+          pick.others +
+          " rated titles in " +
+          pick.genre +
+          " on average."
+      : "No title stands out by half a point or more against at least three other rated titles in the same primary genre.",
+    true,
+  );
   const [s, w] = svg(el, 320),
     g = s.append("g").attr("transform", "translate(" + w / 2 + ",160)");
   const radius = Math.min(w / 2, 154);
@@ -631,14 +649,37 @@ function render() {
   months = d3.timeMonths(start, end);
   events = all.filter((e) => e.date >= start);
   $("#source").textContent =
-    (demo ? "Sample data" : "Local library") +
+    (embedded ? "Clean Tracker" : demo ? "Sample data" : "Local library") +
     " · " +
     (tab === 2 || !all.length
       ? rows.length + (rows.length === 1 ? " title" : " titles")
       : month(start) + " – " + month(months.at(-1)));
-  $("#reset").hidden = demo;
+  $("#reset").hidden = demo || embedded;
   if (tab === 2) return taste();
-  if (tab === 1) return ratings();
+  const info = patterns(
+    all,
+    start,
+    end,
+    d3.timeMonth.offset(start, -months.length),
+    new Date((+start + +end) / 2),
+  );
+  if (tab === 1) {
+    ratings();
+    const v = info.swing;
+    card(
+      "Rating volatility",
+      v
+        ? v.title +
+            " had the largest average change between consecutive scores, " +
+            fmt(v.value) +
+            " points across " +
+            v.n +
+            " reviews. Only titles with three or more scored reviews qualify."
+        : "Score the same title at least three times to compare changes between reviews.",
+      true,
+    );
+    return;
+  }
   stat(
     "Active titles",
     new Set(events.map((d) => d.id)).size,
@@ -662,6 +703,39 @@ function render() {
   progress();
   calendar();
   mix();
+  const shift = info.shift;
+  if (period)
+    card(
+      "Reading momentum",
+      info.prior
+        ? info.days +
+            " days logged this period versus " +
+            info.prior +
+            " in the previous " +
+            period +
+            " months. This compares recorded activity only."
+        : "No records in the previous " + period + " months to compare.",
+    );
+  card(
+    "Taste evolution",
+    shift
+      ? shift.genre +
+          " changed the most, from " +
+          shift.a +
+          " of " +
+          info.early +
+          " records in the first half to " +
+          shift.b +
+          " of " +
+          info.late +
+          " in the second (" +
+          d3.format("+.1f")(shift.delta) +
+          " percentage points)."
+      : Math.min(info.early, info.late) < 5
+        ? "Each half of the period needs at least five records."
+        : "All genre shares stayed within one percentage point.",
+    !period,
+  );
 }
 function controls(selector, change) {
   const buttons = document.querySelectorAll(selector + " button");
@@ -713,4 +787,37 @@ window.onresize = () => {
   clearTimeout(timer);
   timer = setTimeout(render, 120);
 };
-render();
+if (embedded) {
+  $("#data").hidden = true;
+  $("main").hidden = true;
+  const status = select("body")
+    .append("p")
+    .style("padding", "20px")
+    .text("Waiting for Clean Tracker…");
+  window.addEventListener("message", function receive(e) {
+    if (
+      e.source !== parent ||
+      e.origin !== location.origin ||
+      e.data !== "tracker-insights:v1" ||
+      !e.ports[0]
+    )
+      return;
+    window.removeEventListener("message", receive);
+    const port = e.ports[0];
+    port.onmessage = ({ data }) => {
+      try {
+        rows = library(data);
+        $("main").hidden = false;
+        render();
+        status.remove();
+        port.postMessage("rendered");
+      } catch {
+        $("main").hidden = true;
+        status.text("Could not display this library.");
+      } finally {
+        port.close();
+      }
+    };
+    port.postMessage("ready");
+  });
+} else render();

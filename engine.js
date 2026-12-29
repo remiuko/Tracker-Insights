@@ -125,3 +125,78 @@ function sample() {
   );
 }
 if (typeof module !== "undefined") module.exports = { library, sample, score };
+
+// Compare equal calendar windows. Use logged days because progress edits
+// and imported chapter numbers cannot establish actual reading speed.
+function patterns(records, from, until, split, mid) {
+  const recent = records.filter((e) => e.date >= from && e.date < until);
+  const previous = records.filter((e) => e.date >= split && e.date < from);
+  const days = (items) => new Set(items.map((e) => e.date.toDateString())).size;
+  const genres = new Map(),
+    titles = new Map();
+  let early = 0,
+    late = 0;
+  for (const e of recent) {
+    if (!genres.has(e.genre)) genres.set(e.genre, [0, 0]);
+    if (e.date < mid) {
+      early++;
+      genres.get(e.genre)[0]++;
+    } else {
+      late++;
+      genres.get(e.genre)[1]++;
+    }
+    if (e.rating == null) continue;
+    if (!titles.has(e.id)) titles.set(e.id, []);
+    titles.get(e.id).push(e);
+  }
+  const shifts = [];
+  if (early >= 5 && late >= 5)
+    for (const [genre, [a, b]] of genres) {
+      const delta = 100 * (b / late - a / early);
+      if (Math.abs(delta) >= 1) shifts.push({ genre, delta, a, b });
+    }
+  shifts.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  const swings = [];
+  for (const reviews of titles.values()) {
+    if (reviews.length < 3) continue;
+    reviews.sort((a, b) => a.date - b.date);
+    const change = reviews
+      .slice(1)
+      .reduce((sum, r, i) => sum + Math.abs(r.rating - reviews[i].rating), 0);
+    swings.push({
+      title: reviews[0].title,
+      n: reviews.length,
+      value: change / (reviews.length - 1),
+    });
+  }
+  swings.sort((a, b) => b.value - a.value);
+  return {
+    days: days(recent),
+    prior: days(previous),
+    early,
+    late,
+    shift: shifts[0],
+    swing: swings[0],
+  };
+}
+function surprise(rows) {
+  const rated = rows.filter(
+    (r) => r.rating != null && r.genre !== "Unclassified",
+  );
+  const groups = new Map();
+  for (const r of rated) {
+    const g = groups.get(r.genre) || { n: 0, sum: 0 };
+    g.n++;
+    g.sum += r.rating;
+    groups.set(r.genre, g);
+  }
+  return rated
+    .flatMap((r) => {
+      const { n, sum } = groups.get(r.genre);
+      const diff = r.rating - (sum - r.rating) / (n - 1);
+      return n >= 4 && diff >= 0.5 ? [{ ...r, diff, others: n - 1 }] : [];
+    })
+    .sort((a, b) => b.diff - a.diff)[0];
+}
+if (typeof module !== "undefined")
+  Object.assign(module.exports, { patterns, surprise });

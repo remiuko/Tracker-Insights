@@ -23,3 +23,26 @@ assert.deepEqual(
 );
 assert.equal(library([{ title: "A", read: 7 }])[0].events.length, 0);
 assert.deepEqual(sample(), sample());
+const { patterns, surprise } = require("./engine");
+const logs = Array.from({ length: 10 }, (_, i) => ({
+  id: 1,
+  title: "A",
+  date: new Date(2025, 1, i + 1),
+  genre: i < 5 ? "A" : "B",
+  rating: i % 2 ? 7 : 9,
+}));
+const p = patterns(
+  logs,
+  new Date(2025, 1, 1),
+  new Date(2025, 1, 11),
+  new Date(2025, 0, 22),
+  new Date(2025, 1, 6),
+);
+assert.equal(p.days, 10);
+assert.equal(p.prior, 0);
+assert.equal(p.swing.value, 2);
+assert.equal(p.shift.delta, -100);
+assert.equal(patterns(logs.slice(0, 2), 0, Infinity, 0, 0).swing, undefined);
+const scores = [7, 7, 8, 10].map((rating) => ({ rating, genre: "Fantasy" }));
+assert.equal(surprise(scores).rating, 10);
+assert.equal(surprise(scores.slice(1)), undefined);

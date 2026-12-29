@@ -15,3 +15,12 @@ The date window ends in the latest recorded month. Undated totals cannot establi
 Serve this folder with `python -m http.server` or open index.html directly. Run `node --test engine.test.js`. Data normalization and fixtures live in engine.js. The renderer in app.js uses vendored D3 v7.9.0 (see D3-LICENSE). GitHub Pages serves main at the repository root.
 
 Chart references include Observable’s [population shares](https://observablehq.com/@d3/u-s-population-by-state-1790-1990) and [area chart with missing data](https://observablehq.com/@d3/area-chart-missing-data/2).
+
+## Clean Tracker connection
+
+Open **Tracker Insights** in Clean Tracker’s data sidebar. The sibling site at /Tracker-Insights/?embed=1 loads on demand. The same-origin parent initiates a tracker-insights:v1 MessageChannel. After ready, the parent sends one filtered snapshot. The dashboard replies rendered and closes the channel. Refresh by leaving and reopening the panel. No storage access is needed. The host and plugin share an origin, so only deploy trusted code there.
+
+- Momentum compares distinct logged days across consecutive windows of equal month counts.
+- Taste evolution compares record shares before and after the time midpoint, with five records required per half.
+- Volatility is mean absolute change across consecutive scored reviews, with three reviews required per title.
+- Unexpected favourite compares current score with the mean of at least three other rated titles in its primary genre. The largest positive difference of at least half a point qualifies.
