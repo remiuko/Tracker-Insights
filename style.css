@@ -388,11 +388,12 @@ select {
 .runner small {
   color: var(--muted);
 }
-.playing .runner {
-  transition: transform 0.32s ease;
+.runner i {
+  transform-origin: left;
 }
+.playing .runner,
 .playing i {
-  transition: width 0.32s ease;
+  will-change: transform;
 }
 .compare {
   display: flex;
@@ -456,5 +457,47 @@ select {
   }
   .player output {
     max-width: 105px;
+  }
+}
+.radar-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(220px, 1fr);
+  align-items: center;
+  gap: 18px;
+}
+.radar-info {
+  min-width: 0;
+  padding: 12px;
+}
+.radar-info select {
+  width: 100%;
+}
+.radar-mean {
+  color: var(--mint);
+  font-size: 25px;
+  font-weight: 600;
+  margin: 14px 0;
+}
+.axis-value {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--edge);
+  padding: 8px 0;
+}
+.radar-info button {
+  margin-top: 16px;
+}
+@media (max-width: 720px) {
+  .radar-layout {
+    display: block;
+  }
+  .radar-info {
+    padding: 0;
+  }
+  .radar-mean {
+    font-size: 20px;
+  }
+  .axis-value {
+    display: none;
   }
 }

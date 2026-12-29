@@ -31,8 +31,10 @@ Open Replay from the tracker dashboard or standalone site. Choose a period, pres
 
 Compare two titles using the score chart and filter the timeline to inspect the underlying records. The timeline loads 40 at a time. Streaks count consecutive local dates with any record. Multi-title days require at least two different titles. Returns count gaps of 30 or more calendar days between records for the same title within the period. A logging gap does not prove a reading break.
 
-## Rating map and Clash replay
+## Rating radar and Clash replay
 
-The Ratings map plots Art minus Characters horizontally and Story minus World vertically. Select a point or choose a record to see the four independent 0–10 values on the diamond. The selector includes overlapping points. Records need all four scores.
+The Ratings radar compares Art, Story, Characters and World on a four-sided grid. Each ring adds two points. Select a title or dated review to see its scores over up to 100 other profiles. Records need all four scores. Explicit review coverage appears on the timeline and never counts as a progress update.
+
+Replay interpolates bar positions, lengths and values between recorded frames. Pause freezes the animation and arrow keys step through actual records. Reduced motion uses discrete frames.
 
 When opened inside Clean Tracker, Replay also accepts timestamped Clash point updates from the tracker. It shows up to eight participating titles and carries forward prior results at the start of the selected range. Standings are reconstructed under the current scoring rules. Standard standalone JSON imports lack these updates.

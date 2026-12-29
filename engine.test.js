@@ -129,3 +129,12 @@ assert.deepEqual(
   history[0].leaders.map((d) => d.title),
   ["a", "b", "c"],
 );
+const [covered] = library([
+  {
+    title: "Test",
+    read: 350,
+    reviews: [{ t, coverage: "Ch. 0–200", ch: "", art: 8 }],
+  },
+]);
+assert.equal(covered.events[0].ch, null);
+assert.equal(covered.events[0].coverage, "Ch. 0–200");

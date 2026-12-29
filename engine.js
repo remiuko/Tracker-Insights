@@ -36,6 +36,7 @@ function library(input) {
         kind,
         date: new Date(t),
         ch: numeric(row.ch),
+        coverage: kind === "Review" ? String(row.coverage || "") : "",
         axes: kind === "Review" ? dimensions(row) : null,
         rating: kind === "Review" ? score(row) : null,
       });

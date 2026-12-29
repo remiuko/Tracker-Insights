@@ -119,7 +119,7 @@ function progress() {
   const groups = Array.from(
     d3
       .group(
-        events.filter((e) => e.ch !== null),
+        events.filter((e) => e.ch !== null && !e.coverage),
         (e) => e.id,
       )
       .values(),
@@ -883,6 +883,7 @@ function rankingRace(scores, clash) {
     .append("input")
     .attr("type", "range")
     .attr("min", 0)
+    .attr("step", 0.01)
     .attr("aria-label", "Ranking date");
   const label = player.append("output");
   let frames, index, byScore, byClash;
@@ -892,8 +893,69 @@ function rankingRace(scores, clash) {
     board.classed("playing", false);
     button.text("▷ Play");
   }
+  function enterRunner(enter) {
+    const row = enter.append("div").attr("class", "runner");
+    row.append("small");
+    row.append("span");
+    row.append("i");
+    row.append("b");
+    return row;
+  }
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let phase = 0,
+    paint;
+  function between(i) {
+    const before = frames[i].leaders,
+      after = frames[i + 1].leaders;
+    const a = new Map(before.map((d, k) => [d.id, k])),
+      b = new Map(after.map((d, k) => [d.id, k]));
+    const both = [...after, ...before.filter((d) => !b.has(d.id))];
+    const elements = board
+      .selectAll(".runner")
+      .data(both, (d) => d.id)
+      .join(enterRunner);
+    const parts = elements.nodes().map((node) => {
+      const d = node.__data__,
+        from = a.get(d.id),
+        to = b.get(d.id);
+      const left = before[from],
+        right = after[to];
+      const first = left?.value ?? right.value,
+        last = right?.value ?? left.value;
+      const bar = node.querySelector("i"),
+        rank = node.querySelector("small"),
+        text = node.querySelector("b");
+      bar.style.background = colors[d.id % colors.length];
+      node.querySelector("span").textContent = d.title;
+      const y0 = from ?? before.length,
+        y1 = to ?? after.length;
+      const w0 = left ? first / (byScore ? 10 : before[0].value) : 0;
+      const w1 = right ? last / (byScore ? 10 : after[0].value) : 0;
+      return (t) => {
+        node.style.transform =
+          "translate3d(0," + 37 * (y0 + (y1 - y0) * t) + "px,0)";
+        node.style.opacity = !left ? t : !right ? 1 - t : 1;
+        bar.style.transform = "scaleX(" + (w0 + (w1 - w0) * t) + ")";
+        const n = t < 0.5 ? from : to;
+        rank.textContent = n === undefined ? "" : n + 1;
+        const v = first + (last - first) * t;
+        text.textContent = byClash
+          ? v.toFixed(1)
+          : byScore
+            ? fmt(v)
+            : Math.round(v);
+      };
+    });
+    return (t) => {
+      slider.property("value", i + t);
+      const eased = d3.easeCubicInOut(t);
+      for (const part of parts) part(eased);
+    };
+  }
   function draw(i) {
     index = i;
+    phase = 0;
+    paint = null;
     const step = frames[i];
     slider.property("value", i).attr("aria-valuetext", date(step.date));
     label.text(
@@ -903,20 +965,14 @@ function rankingRace(scores, clash) {
     const bars = board
       .selectAll(".runner")
       .data(step.leaders, (d) => d.id)
-      .join((enter) => {
-        const row = enter.append("div").attr("class", "runner");
-        row.append("small");
-        row.append("span");
-        row.append("i");
-        row.append("b");
-        return row;
-      });
+      .join(enterRunner);
+    bars.style("opacity", 1);
     bars.style("transform", (_, rank) => "translateY(" + rank * 37 + "px)");
     bars.select("small").text((_, rank) => rank + 1);
     bars.select("span").text((d) => d.title);
     bars
       .select("i")
-      .style("width", (d) => (100 * d.value) / max + "%")
+      .style("transform", (d) => "scaleX(" + d.value / max + ")")
       .style("background", (d) => colors[d.id % colors.length]);
     bars
       .select("b")
@@ -966,9 +1022,24 @@ function rankingRace(scores, clash) {
       clash.length ? "clash" : scores.length ? "score" : "days",
     )
     .on("change", change);
+  slider.on("keydown", (e) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp"].includes(e.key))
+      return;
+    e.preventDefault();
+    stop();
+    draw(
+      Math.max(
+        0,
+        Math.min(
+          frames.length - 1,
+          index + (["ArrowLeft", "ArrowDown"].includes(e.key) ? -1 : 1),
+        ),
+      ),
+    );
+  });
   slider.on("input", () => {
     stop();
-    draw(+slider.property("value"));
+    draw(Math.round(+slider.property("value")));
   });
   button.on("click", () => {
     if (frame) return stop();
@@ -977,10 +1048,14 @@ function rankingRace(scores, clash) {
     button.text("Ⅱ Pause");
     let last = performance.now();
     function tick(now) {
-      if (now - last >= 650) {
-        if (index === frames.length - 1) return stop();
+      phase += Math.max(0, Math.min(80, now - last)) / 850;
+      last = now;
+      if (phase >= 1) {
         draw(index + 1);
-        last = now;
+        if (index === frames.length - 1) return stop();
+      } else if (!reduced.matches) {
+        if (!paint) paint = between(index);
+        paint(phase);
       }
       frame = requestAnimationFrame(tick);
     }
@@ -988,7 +1063,6 @@ function rankingRace(scores, clash) {
   });
   change();
 }
-
 function compareReviews() {
   const el = card(
     "Score progression",
@@ -1097,7 +1171,7 @@ function historyLog() {
         .text(
           [
             e.kind,
-            e.ch !== null ? "Ch. " + e.ch : "",
+            e.coverage || (e.ch !== null ? "Ch. " + e.ch : ""),
             e.rating !== null ? fmt(e.rating) + " / 10" : "",
           ]
             .filter(Boolean)
@@ -1122,8 +1196,8 @@ function historyLog() {
 
 function ratingMap() {
   const el = card(
-    "Four-axis rating map",
-    "Right shows Art over Characters. Up shows Story over World. Balanced scores meet at the centre. Select a dot to see the four scores.",
+    "Rating radar",
+    "The mint outline shows your selection. Each ring adds two points. Faint lines show up to 100 other profiles.",
     true,
   );
   const menu = el
@@ -1138,75 +1212,14 @@ function ratingMap() {
     body.selectAll("*").remove();
     const points = sets[menu.node().selectedIndex];
     if (!points.length) {
-      body.append("p").text("Rate all four categories to plot a point.");
+      body.append("p").text("Rate all four categories to see a profile.");
       return;
     }
-    const [s, w] = svg(body, 360);
-    const cx = w / 2,
-      cy = 180,
-      rx = cx - 24,
-      ry = 142;
-    const max = d3.max(points, ({ axes: [a, b, c, d] }) =>
-      Math.max(Math.abs(a - c), Math.abs(b - d)),
-    );
-    const span = Math.max(1, Math.ceil(max * 2) / 2);
-    const group = s
-      .append("g")
-      .attr("transform", "translate(" + cx + "," + cy + ")");
-    for (const f of [-1, -0.5, 0, 0.5, 1]) {
-      for (const [x1, y1, x2, y2] of [
-        [-rx, f * ry, rx, f * ry],
-        [f * rx, -ry, f * rx, ry],
-      ])
-        group
-          .append("line")
-          .attr("x1", x1)
-          .attr("x2", x2)
-          .attr("y1", y1)
-          .attr("y2", y2)
-          .attr("stroke", f ? "#293344" : "#63728b");
-    }
-    const coords = ([a, b, c, d]) => [
-      (rx * (a - c)) / span,
-      (ry * (d - b)) / span,
-    ];
-    const dots = group
-      .selectAll("circle")
-      .data(points)
-      .join("circle")
-      .attr("cx", (d) => coords(d.axes)[0])
-      .attr("cy", (d) => coords(d.axes)[1])
-      .attr("fill", "#779bff")
-      .attr("opacity", 0.75)
-      .attr("r", points.length > 300 ? 3 : 5);
     const names = ["Art", "Story", "Characters", "World"];
-    const positions = [
-      [rx, 0],
-      [0, -ry],
-      [-rx, 0],
-      [0, ry],
-    ];
-    const labels = positions.map(([x, y], i) =>
-      group
-        .append("text")
-        .attr("x", x)
-        .attr("y", y ? y + Math.sign(y) * 20 + 4 : -12)
-        .attr("text-anchor", x ? (x < 0 ? "start" : "end") : "middle")
-        .style("fill", colors[i])
-        .style("font-weight", 650),
-    );
-    const selected = group
-      .append("circle")
-      .attr("r", 8)
-      .attr("fill", "none")
-      .attr("stroke", "white")
-      .attr("pointer-events", "none");
-    const shape = group
-      .append("polygon")
-      .attr("fill", "#65e1ce14")
-      .attr("stroke", colors[0])
-      .attr("pointer-events", "none");
-    const pick = body.append("select").attr("aria-label", "Inspect scores");
+    const layout = body.append("div").attr("class", "radar-layout");
+    const plot = layout.append("div").attr("class", "radar-plot");
+    const side = layout.append("div").attr("class", "radar-info");
+    const pick = side.append("select").attr("aria-label", "Inspect scores");
     pick
       .selectAll("option")
       .data(points)
@@ -1215,40 +1228,139 @@ function ratingMap() {
         (d) =>
           d.title +
           (d.date
-            ? " · " + date(d.date) + (d.ch !== null ? " · Ch. " + d.ch : "")
+            ? " · " +
+              date(d.date) +
+              (d.coverage
+                ? " · " + d.coverage
+                : d.ch !== null
+                  ? " · Ch. " + d.ch
+                  : "")
             : ""),
       );
-    const note = body.append("p");
-    function inspect(i) {
-      const d = points[i];
-      pick.property("selectedIndex", i);
-      const [x, y] = coords(d.axes);
-      selected.attr("cx", x).attr("cy", y);
-      shape.attr(
-        "points",
-        positions
-          .map(([x, y], k) =>
-            [(x * d.axes[k]) / 10, (y * d.axes[k]) / 10].join(","),
-          )
-          .join(" "),
-      );
-      labels.forEach((l, k) => l.text(names[k] + " " + d.axes[k]));
-      note.text(
-        "Diamond · selected scores out of 10. Dots · score differences up to " +
-          span +
-          " points on each axis. Use the list for overlapping titles.",
-      );
+    const mean = side.append("div").attr("class", "radar-mean");
+    const metrics = side
+      .selectAll(".axis-value")
+      .data(names)
+      .join("div")
+      .attr("class", "axis-value");
+    metrics.append("span").text((d) => d);
+    metrics.append("strong");
+    const toggle = side
+      .append("button")
+      .attr("aria-pressed", "true")
+      .text("Hide other profiles");
+    const width = plot.node().clientWidth;
+    const radius = Math.max(62, Math.min(164, (width - 58) / 2));
+    const h = 2 * radius + 96;
+    const [s] = svg(plot, h);
+    const g = s
+      .append("g")
+      .attr("transform", "translate(" + width / 2 + "," + h / 2 + ")");
+    const directions = [
+      [1, 0],
+      [0, -1],
+      [-1, 0],
+      [0, 1],
+    ];
+    const coords = (values) =>
+      directions.map(([x, y], i) => [
+        (x * radius * values[i]) / 10,
+        (y * radius * values[i]) / 10,
+      ]);
+    const line = d3.line().curve(d3.curveLinearClosed);
+    for (let i = 10; i >= 2; i -= 2) {
+      g.append("path")
+        .attr("d", line(coords(Array(4).fill(i))))
+        .attr("fill", i % 4 ? "#1a2434" : "#16202e")
+        .attr("stroke", "#36455b");
     }
-    dots
-      .style("cursor", "pointer")
-      .on("click", (_, d) => inspect(points.indexOf(d)));
-    tip(
-      dots,
-      (d) =>
-        d.title + "\n" + d.axes.map((v, k) => names[k] + " " + v).join(" · "),
+    for (const [i, [x, y]] of directions.entries()) {
+      g.append("line")
+        .attr("x2", radius * x)
+        .attr("y2", radius * y)
+        .attr("stroke", "#40516a");
+      g.append("text")
+        .attr("text-anchor", x === 1 ? "end" : x === -1 ? "start" : "middle")
+        .attr("x", x * (radius + 18))
+        .attr("y", y ? y * (radius + 31) + 4 : -29)
+        .style("fill", "#d2daea")
+        .style("font-weight", "600")
+        .text(names[i]);
+    }
+    // Keep the background mesh bounded even when thousands of reviews are available.
+    const profiles = points.filter(
+      (_, i) => i % Math.ceil(points.length / 100) === 0,
     );
-    pick.on("change", () => inspect(pick.node().selectedIndex));
-    inspect(0);
+    const mesh = g
+      .append("g")
+      .attr("fill", "none")
+      .attr("stroke-width", 1)
+      .attr(
+        "stroke-opacity",
+        Math.min(0.45, 2.7 / Math.sqrt(profiles.length * 3)),
+      );
+    mesh
+      .selectAll("path")
+      .data(profiles)
+      .join("path")
+      .attr("d", (d) => line(coords(d.axes)))
+      .attr("stroke", (_, i) =>
+        d3.interpolateRgb(
+          "#688afa",
+          "#cb89fc",
+        )(i / Math.max(1, profiles.length - 1)),
+      );
+    const shape = g
+      .append("path")
+      .attr("stroke", colors[0])
+      .attr("stroke-width", 2)
+      .attr("fill", "#65e1ce23");
+    const markers = g
+      .selectAll(".point")
+      .data(directions)
+      .join("g")
+      .attr("class", "point");
+    markers
+      .append("circle")
+      .attr("fill", "#13262e")
+      .attr("stroke", colors[0])
+      .attr("r", 14);
+    markers
+      .append("text")
+      .attr("text-anchor", "middle")
+      .attr("dy", ".34em")
+      .style("font-size", "10px")
+      .style("fill", "#cafff6");
+    toggle.on("click", () => {
+      const on = toggle.attr("aria-pressed") !== "true";
+      mesh.attr("visibility", on ? "visible" : "hidden");
+      toggle
+        .attr("aria-pressed", String(on))
+        .text(on ? "Hide other profiles" : "Show other profiles");
+    });
+    function inspect() {
+      const d = points[pick.node().selectedIndex];
+      mean.text(fmt(d3.mean(d.axes)) + " / 10");
+      metrics.select("strong").text((_, i) => d.axes[i]);
+      mesh.selectAll("path").attr("display", (p) => (p === d ? "none" : null));
+      const xy = coords(d.axes);
+      shape.attr("d", line(xy));
+      markers.attr(
+        "transform",
+        ([x, y], i) =>
+          "translate(" +
+          x * Math.max(22, Math.abs(xy[i][0])) +
+          "," +
+          y * Math.max(22, Math.abs(xy[i][1])) +
+          ")",
+      );
+      markers
+        .select("circle")
+        .attr("r", (_, i) => (String(d.axes[i]).length > 3 ? 15 : 13));
+      markers.select("text").text((_, i) => d.axes[i]);
+    }
+    pick.on("change", inspect);
+    inspect();
   }
   menu.on("change", show);
   show();
