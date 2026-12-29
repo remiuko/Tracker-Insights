@@ -638,9 +638,12 @@ function render() {
   $("#stats").replaceChildren();
   $("#charts").replaceChildren();
   $(".ranges").hidden = tab === 2;
-  $("h2").textContent = ["Reading trends", "Review ratings", "Reading taste"][
-    tab
-  ];
+  $("h2").textContent = [
+    "Reading trends",
+    "Review ratings",
+    "Reading taste",
+    "Reading replay",
+  ][tab];
   const all = rows.flatMap((d) => d.events).sort((a, b) => a.date - b.date);
   end = d3.timeMonth.offset(d3.timeMonth(all.at(-1)?.date || new Date()), 1);
   start = period
@@ -656,6 +659,7 @@ function render() {
       : month(start) + " – " + month(months.at(-1)));
   $("#reset").hidden = demo || embedded;
   if (tab === 2) return taste();
+  if (tab === 3) return replay();
   const info = patterns(
     all,
     start,
@@ -821,3 +825,254 @@ if (embedded) {
     port.postMessage("ready");
   });
 } else render();
+
+function replay() {
+  const info = replayData(events);
+  stat("Days logged", info.days, "In this period");
+  stat("Longest streak", info.longest, "Consecutive logged days");
+  stat("Multi-title days", info.multi, "Two or more titles logged");
+  stat("Returns", info.returns, "Same title after 30+ days");
+  if (!events.length)
+    return empty(
+      card(
+        "Reading history",
+        "Dated reviews, journal entries or progress updates are required.",
+        true,
+      ),
+    );
+  rankingRace(info.frames);
+  compareReviews();
+  historyLog();
+}
+
+function rankingRace(scores) {
+  const el = card("Ranking race", "", true);
+  const mode = el
+    .select(".title")
+    .append("select")
+    .attr("aria-label", "Rank by");
+  mode
+    .append("option")
+    .attr("value", "score")
+    .text("Latest score")
+    .property("disabled", !scores.length);
+  mode.append("option").attr("value", "days").text("Days logged");
+  const board = el.append("div").attr("class", "race");
+  const player = el.append("div").attr("class", "player");
+  const button = player.append("button");
+  const slider = player
+    .append("input")
+    .attr("type", "range")
+    .attr("min", 0)
+    .attr("aria-label", "Ranking date");
+  const label = player.append("output");
+  let frames, index, byScore;
+  function stop() {
+    cancelAnimationFrame(frame);
+    frame = null;
+    board.classed("playing", false);
+    button.text("▷ Play");
+  }
+  function draw(i) {
+    index = i;
+    const step = frames[i];
+    slider.property("value", i).attr("aria-valuetext", date(step.date));
+    label.text(date(step.date));
+    const max = byScore ? 10 : step.leaders[0].value;
+    const bars = board
+      .selectAll(".runner")
+      .data(step.leaders, (d) => d.id)
+      .join((enter) => {
+        const row = enter.append("div").attr("class", "runner");
+        row.append("small");
+        row.append("span");
+        row.append("i");
+        row.append("b");
+        return row;
+      });
+    bars.style("transform", (_, rank) => "translateY(" + rank * 37 + "px)");
+    bars.select("small").text((_, rank) => rank + 1);
+    bars.select("span").text((d) => d.title);
+    bars
+      .select("i")
+      .style("width", (d) => (100 * d.value) / max + "%")
+      .style("background", (d) => colors[d.id % colors.length]);
+    bars.select("b").text((d) => (byScore ? fmt(d.value) : d.value));
+    tip(
+      bars,
+      (d) =>
+        d.title + " · " + (byScore ? fmt(d.value) : d.value + " days logged"),
+    );
+  }
+  function change() {
+    stop();
+    byScore = mode.property("value") === "score";
+    frames = byScore ? scores : replayData(events, "days").frames;
+    el.select("p").text(
+      (byScore
+        ? "Top eight by latest scored review within this period."
+        : "Top eight by cumulative days logged per title in this period.") +
+        " Ties sort alphabetically." +
+        (frames.length === 1 ? " One recorded date available." : ""),
+    );
+    board.style("height", frames.at(-1).leaders.length * 37 + "px");
+    slider
+      .attr("max", frames.length - 1)
+      .property("disabled", frames.length === 1);
+    button.property("disabled", frames.length === 1);
+    draw(frames.length - 1);
+  }
+  mode.property("value", scores.length ? "score" : "days").on("change", change);
+  slider.on("input", () => {
+    stop();
+    draw(+slider.property("value"));
+  });
+  button.on("click", () => {
+    if (frame) return stop();
+    if (index === frames.length - 1) draw(0);
+    board.classed("playing", true);
+    button.text("Ⅱ Pause");
+    let last = performance.now();
+    function tick(now) {
+      if (now - last >= 650) {
+        if (index === frames.length - 1) return stop();
+        draw(index + 1);
+        last = now;
+      }
+      frame = requestAnimationFrame(tick);
+    }
+    frame = requestAnimationFrame(tick);
+  });
+  change();
+}
+
+function compareReviews() {
+  const el = card(
+    "Score progression",
+    "Each dot is a review. Lines connect scores for the same title.",
+  );
+  const groups = Array.from(
+    d3
+      .group(
+        events.filter((d) => d.rating !== null),
+        (d) => d.id,
+      )
+      .values(),
+  ).sort((a, b) => b.length - a.length);
+  if (!groups.length) return empty(el);
+  const controls = el.append("div").attr("class", "compare");
+  const menus = groups.slice(0, 2).map((_, i) => {
+    const menu = controls
+      .append("select")
+      .style("--c", colors[i])
+      .attr("aria-label", "Compare title " + (i + 1));
+    menu
+      .selectAll("option")
+      .data(groups)
+      .join("option")
+      .attr("value", (_, j) => j)
+      .text((list) => list[0].title);
+    return menu.property("value", i).on("change", update);
+  });
+  const [s, w, h] = svg(el);
+  const x = d3.scaleTime([start, end], [28, w - 12]),
+    y = d3.scaleLinear([0, 10], [h - 32, 9]);
+  axes(s, x, y);
+  const plot = s.append("g");
+  const note = el.append("p");
+  function update() {
+    plot.selectAll("*").remove();
+    const labels = menus.map((menu, i) => {
+      menu
+        .selectAll("option")
+        .property(
+          "disabled",
+          (_, j) => menus.length > 1 && +menus[1 - i].property("value") === j,
+        );
+      const list = groups[+menu.property("value")];
+      plot
+        .append("path")
+        .attr(
+          "d",
+          d3
+            .line()
+            .x((d) => x(d.date))
+            .y((d) => y(d.rating))(list),
+        )
+        .attr("stroke", colors[i])
+        .attr("fill", "none")
+        .attr("stroke-width", 2);
+      tip(
+        plot
+          .append("g")
+          .selectAll("circle")
+          .data(list)
+          .join("circle")
+          .attr("r", 4)
+          .attr("fill", colors[i])
+          .attr("cx", (d) => x(d.date))
+          .attr("cy", (d) => y(d.rating)),
+        (d) => d.title + " · " + fmt(d.rating) + "\n" + date(d.date),
+      );
+      return (
+        list[0].title +
+        " · " +
+        fmt(list[0].rating) +
+        (list.length > 1 ? " → " + fmt(list.at(-1).rating) : " (one review)")
+      );
+    });
+    note.text(labels.join("   /   "));
+  }
+  update();
+}
+function historyLog() {
+  const el = card(
+    "Reading timeline",
+    "Reviews, journal entries and the latest dated progress per title.",
+  );
+  const filter = el
+    .select(".title")
+    .append("select")
+    .attr("aria-label", "Timeline title");
+  filter.append("option").attr("value", "all").text("All titles");
+  const grouped = d3.group(events, (d) => d.id);
+  for (const [id, list] of grouped)
+    filter.append("option").attr("value", id).text(list[0].title);
+  const log = el.append("div").attr("class", "log");
+  const more = el.append("button").text("Show earlier records");
+  let items, cursor;
+  function page() {
+    const limit = Math.min(items.length, cursor + 40);
+    while (cursor < limit) {
+      const e = items[cursor];
+      if (!cursor || dayNumber(e.date) !== dayNumber(items[cursor - 1].date))
+        log.append("h4").text(date(e.date));
+      const row = log.append("article");
+      row.append("strong").text(e.title);
+      row
+        .append("p")
+        .text(
+          [
+            e.kind,
+            e.ch !== null ? "Ch. " + e.ch : "",
+            e.rating !== null ? fmt(e.rating) + " / 10" : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        );
+      cursor++;
+    }
+    more.property("hidden", cursor === items.length);
+  }
+  function update() {
+    log.selectAll("*").remove();
+    log.node().scrollTop = 0;
+    const key = filter.property("value");
+    items = (key === "all" ? events : grouped.get(+key)).slice().reverse();
+    cursor = 0;
+    page();
+  }
+  filter.on("change", update);
+  more.on("click", page);
+  update();
+}

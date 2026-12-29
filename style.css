@@ -357,3 +357,93 @@ section,
 select {
   max-width: 100%;
 }
+.race {
+  position: relative;
+  margin: 16px 0 22px;
+  overflow: hidden;
+}
+.runner {
+  position: absolute;
+  width: 100%;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 24px minmax(90px, 21%) 1fr 44px;
+  gap: 10px;
+  height: 36px;
+  font-size: 13px;
+}
+.runner span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.runner b {
+  text-align: right;
+}
+.runner i {
+  height: 16px;
+  display: block;
+  border-radius: 4px;
+}
+.runner small {
+  color: var(--muted);
+}
+.playing .runner {
+  transition: transform 0.32s ease;
+}
+.playing i {
+  transition: width 0.32s ease;
+}
+.compare {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 15px;
+}
+.compare select {
+  min-width: 0;
+  flex: 1 1 135px;
+  border-left: 3px solid var(--c);
+}
+.log {
+  max-height: 330px;
+  overflow: auto;
+}
+.log h4 {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  color: var(--mint);
+  margin: 0;
+  padding: 9px 0;
+}
+.log article {
+  border-left: 2px solid var(--edge);
+  padding: 4px 12px;
+  margin: 0 0 6px;
+}
+@media (max-width: 520px) {
+  nav {
+    gap: 6px;
+  }
+  nav button {
+    padding-inline: 7px;
+  }
+  .runner {
+    gap: 5px;
+    font-size: 12px;
+    grid-template-columns: 15px 34% 1fr 35px;
+  }
+  .player {
+    gap: 8px;
+  }
+  .player button {
+    padding: 7px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .playing .runner,
+  .playing i {
+    transition: none;
+  }
+}

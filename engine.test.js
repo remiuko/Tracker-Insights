@@ -46,3 +46,55 @@ assert.equal(patterns(logs.slice(0, 2), 0, Infinity, 0, 0).swing, undefined);
 const scores = [7, 7, 8, 10].map((rating) => ({ rating, genre: "Fantasy" }));
 assert.equal(surprise(scores).rating, 10);
 assert.equal(surprise(scores.slice(1)), undefined);
+const { replayData } = require("./engine");
+const checkpoints = [
+  [1, 1, 6],
+  [1, 2, 7],
+  [1, 1, 8],
+  [2, 2, null],
+  [1, 2, 0],
+].map(([id, day, rating], i) => ({
+  id,
+  title: String(id),
+  date: new Date(2025, 0, day, i),
+  rating,
+}));
+const race = replayData(checkpoints);
+assert.deepEqual([race.longest, race.multi, race.days], [2, 1, 2]);
+assert.deepEqual(
+  race.frames[0].leaders.map((d) => d.value),
+  [8],
+);
+assert.deepEqual(
+  race.frames[1].leaders.map((d) => d.value),
+  [0],
+);
+assert.deepEqual(
+  replayData(checkpoints, "days").frames[1].leaders.map((d) => d.value),
+  [2, 1],
+);
+assert.equal(
+  replayData([
+    checkpoints[0],
+    { ...checkpoints[0], date: new Date(2025, 0, 31) },
+  ]).returns,
+  1,
+);
+assert.equal(replayData([]).longest, 0);
+const unscored = {
+  ...checkpoints[0],
+  date: new Date(2025, 0, 3),
+  rating: null,
+};
+assert.equal(replayData([...checkpoints, unscored]).frames.length, 2);
+assert.equal(replayData([unscored]).frames.length, 0);
+assert.equal(replayData([unscored], "days").frames[0].leaders[0].value, 1);
+const many = Array.from({ length: 12 }, (_, id) => ({
+  ...checkpoints[0],
+  id,
+  title: String.fromCharCode(90 - id),
+}));
+assert.deepEqual(
+  replayData(many).frames[0].leaders.map((d) => d.title),
+  Array.from("OPQRSTUV"),
+);

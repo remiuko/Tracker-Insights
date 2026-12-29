@@ -200,3 +200,56 @@ function surprise(rows) {
 }
 if (typeof module !== "undefined")
   Object.assign(module.exports, { patterns, surprise });
+
+// Use calendar days in the user's time zone, including across DST changes.
+function dayNumber(date) {
+  return (
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000
+  );
+}
+function replayData(records, mode = "score") {
+  const byDay = new Map();
+  for (const e of [...records].sort((a, b) => a.date - b.date)) {
+    const key = dayNumber(e.date);
+    if (!byDay.has(key)) byDay.set(key, []);
+    byDay.get(key).push(e);
+  }
+  const frames = [],
+    values = new Map(),
+    last = new Map();
+  let streak = 0,
+    longest = 0,
+    previous,
+    returns = 0,
+    multi = 0;
+  for (const [day, items] of byDay) {
+    streak = previous === day - 1 ? streak + 1 : 1;
+    longest = Math.max(longest, streak);
+    previous = day;
+    const seen = new Set();
+    let changed = false;
+    for (const e of items) {
+      if (day - last.get(e.id) >= 30) returns++;
+      last.set(e.id, day);
+      if (mode === "score" ? e.rating !== null : !seen.has(e.id)) {
+        const value =
+          mode === "score" ? e.rating : (values.get(e.id)?.value || 0) + 1;
+        values.set(e.id, { id: e.id, title: e.title, value });
+        changed = true;
+      }
+      seen.add(e.id);
+    }
+    if (seen.size > 1) multi++;
+    if (changed) {
+      const leaders = Array.from(values.values())
+        .sort(
+          (a, b) =>
+            b.value - a.value || a.title.localeCompare(b.title) || a.id - b.id,
+        )
+        .slice(0, 8);
+      frames.push({ date: items[0].date, leaders });
+    }
+  }
+  return { frames, longest, returns, multi, days: byDay.size };
+}
+if (typeof module !== "undefined") module.exports.replayData = replayData;
