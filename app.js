@@ -13,8 +13,10 @@ const colors = [
 const date = d3.timeFormat("%d %b %Y"),
   month = d3.timeFormat("%b %Y");
 const embedded = parent !== window && location.search.includes("embed=1");
-let duels = [];
-let rows = embedded ? [] : sample(),
+let personal = null,
+  example = null;
+let rows = [],
+  duels = [],
   demo = !embedded,
   tab = 0,
   period = 12,
@@ -660,12 +662,14 @@ function render() {
   months = d3.timeMonths(start, end);
   events = all.filter((e) => e.date >= start);
   $("#source").textContent =
-    (embedded ? "Clean Tracker" : demo ? "Sample data" : "Local library") +
+    (demo ? "Sample data" : embedded ? "Clean Tracker" : "Local library") +
     " · " +
     (tab === 2 || !dates.length
       ? rows.length + (rows.length === 1 ? " title" : " titles")
       : month(start) + " – " + month(months.at(-1)));
-  $("#reset").hidden = demo || embedded;
+  $("#sample").setAttribute("aria-pressed", demo);
+  $("#personal").setAttribute("aria-pressed", !demo);
+  $("#sample-note").hidden = !demo;
   if (tab === 2) return taste();
   if (tab === 3) return replay();
   const info = patterns(
@@ -775,22 +779,27 @@ $("#file").onchange = async (e) => {
   try {
     const next = library(JSON.parse(await file.text()));
     if (!$("dialog").open) return;
-    rows = next;
-    demo = false;
-    genreFilter = null;
+    personal = { rows: next, duels: [] };
     $("dialog").close();
-    render();
+    useSource(false);
   } catch {
     $("#error").textContent =
       "Unable to read this file. Select a Clean Tracker JSON library or backup.";
   }
 };
-$("#reset").onclick = () => {
-  rows = sample();
-  demo = true;
+function useSource(isSample) {
+  if (isSample && !example) {
+    const titles = sample();
+    example = { rows: titles, duels: sampleClashes(titles) };
+  }
+  demo = isSample;
+  ({ rows, duels } = demo ? example : personal);
   genreFilter = null;
   render();
-};
+}
+$("#personal").onclick = () =>
+  personal ? useSource(false) : $("#data").click();
+$("#sample").onclick = () => useSource(true);
 let timer,
   lastWidth = innerWidth;
 window.onresize = () => {
@@ -818,10 +827,9 @@ if (embedded) {
     const port = e.ports[0];
     port.onmessage = ({ data }) => {
       try {
-        rows = library(data);
-        duels = data.clash || [];
+        personal = { rows: library(data), duels: data.clash || [] };
         $("main").hidden = false;
-        render();
+        useSource(false);
         status.remove();
         port.postMessage("rendered");
       } catch {
@@ -833,7 +841,7 @@ if (embedded) {
     };
     port.postMessage("ready");
   });
-} else render();
+} else useSource(true);
 
 function replay() {
   const info = replayData(events, "score", true);
@@ -1033,7 +1041,9 @@ function rankingRace(scores, clash) {
     });
     el.select("p").text(
       (byClash
-        ? "Clash points after each duel, recalculated under the current rules for participating, fully rated titles."
+        ? demo
+          ? "Simulated point changes after each sample duel. Press Play to watch titles trade places."
+          : "Clash points after each duel, recalculated under the current rules for participating, fully rated titles."
         : byScore
           ? "Top eight by latest scored review within this period."
           : "Top eight by cumulative days logged per title in this period.") +

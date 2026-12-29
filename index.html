@@ -8,7 +8,7 @@
       content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'"
     />
     <title>Tracker Insights</title>
-    <link rel="stylesheet" href="style.css?v=6" />
+    <link rel="stylesheet" href="style.css?v=7" />
     <link rel="icon" href="data:," />
   </head>
   <body>
@@ -35,6 +35,15 @@
       </div>
     </header>
     <main class="wrap">
+      <div class="dataset">
+        <div class="sources" role="group" aria-label="Data source">
+          <button id="personal">My library</button>
+          <button id="sample">Sample</button>
+        </div>
+        <span id="sample-note" hidden
+          >Simulated year · 18 titles · 96 duels</span
+        >
+      </div>
       <div class="heading">
         <div>
           <div id="source"></div>
@@ -47,17 +56,14 @@
       </div>
       <div id="stats"></div>
       <div id="charts"></div>
-      <footer>
-        Processed on this device · No uploads or account required
-        <button id="reset" hidden>Show sample data</button>
-      </footer>
+      <footer>Processed on this device · No uploads or account required</footer>
     </main>
     <dialog>
       <h3>Import your library</h3>
       <p>
         Choose a Clean Tracker JSON export or full backup. Only title metadata,
         progress, dates and scores are used. Your data stays in memory until you
-        refresh or return to the sample.
+        refresh or import another library.
       </p>
       <p id="error" role="alert"></p>
       <button id="cancel">Cancel</button>
@@ -65,7 +71,7 @@
     </dialog>
     <div id="tip" hidden></div>
     <script src="d3.min.js"></script>
-    <script src="engine.js?v=6"></script>
-    <script src="app.js?v=6"></script>
+    <script src="engine.js?v=7"></script>
+    <script src="app.js?v=7"></script>
   </body>
 </html>

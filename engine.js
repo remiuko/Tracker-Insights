@@ -329,3 +329,30 @@ function raceTransition(before, after, base) {
 }
 if (typeof module !== "undefined")
   module.exports.raceTransition = raceTransition;
+
+// Illustrative point exchanges, independent of the tracker's scoring engine.
+function sampleClashes(titles) {
+  const timestamps = [
+    ...new Set(titles.flatMap((row) => row.events.map((e) => +e.date))),
+  ].sort((a, b) => a - b);
+  const points = titles.map(() => 1500);
+  return timestamps.slice(0, 96).map((_, i) => {
+    const date =
+      timestamps[
+        Math.floor((i * timestamps.length) / Math.min(96, timestamps.length))
+      ];
+    const a = i % points.length,
+      b = (a + 1 + ((i * 7) % (points.length - 1))) % points.length;
+    const delta = (i % 5 < 2 ? -1 : 1) * (7 + ((i * 11) % 19));
+    points[a] += delta;
+    points[b] -= delta;
+    return [
+      date,
+      [
+        [a, points[a]],
+        [b, points[b]],
+      ],
+    ];
+  });
+}
+if (typeof module !== "undefined") module.exports.sampleClashes = sampleClashes;

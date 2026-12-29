@@ -170,3 +170,14 @@ assert.equal(covered.events[0].coverage, "Ch. 0–200");
   );
   assert.equal(replayData(records, "days", true).frames.length, 1);
 }
+
+{
+  const { sampleClashes, clashFrames } = require("./engine");
+  const rows = sample(),
+    games = sampleClashes(rows);
+  assert.equal(games.length, 96);
+  assert.deepEqual(games, sampleClashes(rows));
+  const frames = clashFrames(games, rows, new Date(0), new Date());
+  assert.equal(frames.at(-1).leaders.length, 8);
+  assert.ok(new Set(frames.map((f) => f.leaders[0].id)).size > 1);
+}
