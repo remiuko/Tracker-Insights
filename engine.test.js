@@ -98,3 +98,34 @@ assert.deepEqual(
   replayData(many).frames[0].leaders.map((d) => d.title),
   Array.from("OPQRSTUV"),
 );
+const { dimensions, clashFrames } = require("./engine");
+assert.deepEqual(
+  dimensions({ art: 8.75, story: 7, characters: 8, world: 6 }),
+  [8.75, 7, 8, 6],
+);
+assert.equal(dimensions({ art: 8 }), null);
+const history = clashFrames(
+  [
+    [
+      1,
+      [
+        [0, 1520],
+        [1, 1480],
+      ],
+    ],
+    [
+      3,
+      [
+        [1, 1510],
+        [2, 1490],
+      ],
+    ],
+  ],
+  ["a", "b", "c"].map((title) => ({ title })),
+  2,
+  4,
+);
+assert.deepEqual(
+  history[0].leaders.map((d) => d.title),
+  ["a", "b", "c"],
+);

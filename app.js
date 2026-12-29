@@ -13,6 +13,7 @@ const colors = [
 const date = d3.timeFormat("%d %b %Y"),
   month = d3.timeFormat("%b %Y");
 const embedded = parent !== window && location.search.includes("embed=1");
+let duels = [];
 let rows = embedded ? [] : sample(),
   demo = !embedded,
   tab = 0,
@@ -47,7 +48,10 @@ function svg(el, height = 230) {
     .attr("class", "chart")
     .attr("height", height)
     .attr("role", "img")
-    .attr("aria-label", el.select("h3").text());
+    .attr(
+      "aria-label",
+      el.node().closest("section").querySelector("h3").textContent,
+    );
   return [s, s.node().clientWidth, height];
 }
 function tip(nodes, label) {
@@ -382,6 +386,7 @@ function mix() {
   legend(el, keys);
 }
 function ratings() {
+  ratingMap();
   const rated = events.filter((e) => e.rating !== null);
   stat("Scored reviews", rated.length, "In selected period");
   stat("Average score", fmt(d3.mean(rated, (e) => e.rating)), "Per review");
@@ -645,16 +650,18 @@ function render() {
     "Reading replay",
   ][tab];
   const all = rows.flatMap((d) => d.events).sort((a, b) => a.date - b.date);
-  end = d3.timeMonth.offset(d3.timeMonth(all.at(-1)?.date || new Date()), 1);
+  const dates = all.map((e) => e.date);
+  if (tab === 3) for (const [t] of duels) dates.push(new Date(t));
+  end = d3.timeMonth.offset(d3.timeMonth(d3.max(dates) || new Date()), 1);
   start = period
     ? d3.timeMonth.offset(end, -period)
-    : d3.timeMonth(all[0]?.date || new Date());
+    : d3.timeMonth(d3.min(dates) || new Date());
   months = d3.timeMonths(start, end);
   events = all.filter((e) => e.date >= start);
   $("#source").textContent =
     (embedded ? "Clean Tracker" : demo ? "Sample data" : "Local library") +
     " · " +
-    (tab === 2 || !all.length
+    (tab === 2 || !dates.length
       ? rows.length + (rows.length === 1 ? " title" : " titles")
       : month(start) + " – " + month(months.at(-1)));
   $("#reset").hidden = demo || embedded;
@@ -811,6 +818,7 @@ if (embedded) {
     port.onmessage = ({ data }) => {
       try {
         rows = library(data);
+        duels = data.clash || [];
         $("main").hidden = false;
         render();
         status.remove();
@@ -832,7 +840,8 @@ function replay() {
   stat("Longest streak", info.longest, "Consecutive logged days");
   stat("Multi-title days", info.multi, "Two or more titles logged");
   stat("Returns", info.returns, "Same title after 30+ days");
-  if (!events.length)
+  const clash = clashFrames(duels, rows, start, end);
+  if (!events.length && !clash.length)
     return empty(
       card(
         "Reading history",
@@ -840,12 +849,13 @@ function replay() {
         true,
       ),
     );
-  rankingRace(info.frames);
+  rankingRace(info.frames, clash);
+  if (!events.length) return;
   compareReviews();
   historyLog();
 }
 
-function rankingRace(scores) {
+function rankingRace(scores, clash) {
   const el = card("Ranking race", "", true);
   const mode = el
     .select(".title")
@@ -856,7 +866,16 @@ function rankingRace(scores) {
     .attr("value", "score")
     .text("Latest score")
     .property("disabled", !scores.length);
-  mode.append("option").attr("value", "days").text("Days logged");
+  mode
+    .append("option")
+    .attr("value", "days")
+    .text("Days logged")
+    .property("disabled", !events.length);
+  mode
+    .append("option")
+    .attr("value", "clash")
+    .text("Clash rankings")
+    .property("disabled", !clash.length);
   const board = el.append("div").attr("class", "race");
   const player = el.append("div").attr("class", "player");
   const button = player.append("button");
@@ -866,7 +885,7 @@ function rankingRace(scores) {
     .attr("min", 0)
     .attr("aria-label", "Ranking date");
   const label = player.append("output");
-  let frames, index, byScore;
+  let frames, index, byScore, byClash;
   function stop() {
     cancelAnimationFrame(frame);
     frame = null;
@@ -877,7 +896,9 @@ function rankingRace(scores) {
     index = i;
     const step = frames[i];
     slider.property("value", i).attr("aria-valuetext", date(step.date));
-    label.text(date(step.date));
+    label.text(
+      (byClash ? i + 1 + "/" + frames.length + " · " : "") + date(step.date),
+    );
     const max = byScore ? 10 : step.leaders[0].value;
     const bars = board
       .selectAll(".runner")
@@ -897,21 +918,38 @@ function rankingRace(scores) {
       .select("i")
       .style("width", (d) => (100 * d.value) / max + "%")
       .style("background", (d) => colors[d.id % colors.length]);
-    bars.select("b").text((d) => (byScore ? fmt(d.value) : d.value));
+    bars
+      .select("b")
+      .text((d) =>
+        byClash ? d.value.toFixed(1) : byScore ? fmt(d.value) : d.value,
+      );
     tip(
       bars,
       (d) =>
-        d.title + " · " + (byScore ? fmt(d.value) : d.value + " days logged"),
+        d.title +
+        " · " +
+        (byClash
+          ? d.value.toFixed(1)
+          : byScore
+            ? fmt(d.value)
+            : d.value + " days logged"),
     );
   }
   function change() {
     stop();
     byScore = mode.property("value") === "score";
-    frames = byScore ? scores : replayData(events, "days").frames;
+    byClash = mode.property("value") === "clash";
+    frames = byClash
+      ? clash
+      : byScore
+        ? scores
+        : replayData(events, "days").frames;
     el.select("p").text(
-      (byScore
-        ? "Top eight by latest scored review within this period."
-        : "Top eight by cumulative days logged per title in this period.") +
+      (byClash
+        ? "Clash points after each duel, recalculated under the current rules for participating, fully rated titles."
+        : byScore
+          ? "Top eight by latest scored review within this period."
+          : "Top eight by cumulative days logged per title in this period.") +
         " Ties sort alphabetically." +
         (frames.length === 1 ? " One recorded date available." : ""),
     );
@@ -922,7 +960,12 @@ function rankingRace(scores) {
     button.property("disabled", frames.length === 1);
     draw(frames.length - 1);
   }
-  mode.property("value", scores.length ? "score" : "days").on("change", change);
+  mode
+    .property(
+      "value",
+      clash.length ? "clash" : scores.length ? "score" : "days",
+    )
+    .on("change", change);
   slider.on("input", () => {
     stop();
     draw(+slider.property("value"));
@@ -1075,4 +1118,138 @@ function historyLog() {
   filter.on("change", update);
   more.on("click", page);
   update();
+}
+
+function ratingMap() {
+  const el = card(
+    "Four-axis rating map",
+    "Right shows Art over Characters. Up shows Story over World. Balanced scores meet at the centre. Select a dot to see the four scores.",
+    true,
+  );
+  const menu = el
+    .select(".title")
+    .append("select")
+    .attr("aria-label", "Map records");
+  const sets = [rows.filter((r) => r.axes), events.filter((r) => r.axes)];
+  menu.append("option").text("Current titles · all dates");
+  menu.append("option").text("Reviews · selected period");
+  const body = el.append("div");
+  function show() {
+    body.selectAll("*").remove();
+    const points = sets[menu.node().selectedIndex];
+    if (!points.length) {
+      body.append("p").text("Rate all four categories to plot a point.");
+      return;
+    }
+    const [s, w] = svg(body, 360);
+    const cx = w / 2,
+      cy = 180,
+      rx = cx - 24,
+      ry = 142;
+    const max = d3.max(points, ({ axes: [a, b, c, d] }) =>
+      Math.max(Math.abs(a - c), Math.abs(b - d)),
+    );
+    const span = Math.max(1, Math.ceil(max * 2) / 2);
+    const group = s
+      .append("g")
+      .attr("transform", "translate(" + cx + "," + cy + ")");
+    for (const f of [-1, -0.5, 0, 0.5, 1]) {
+      for (const [x1, y1, x2, y2] of [
+        [-rx, f * ry, rx, f * ry],
+        [f * rx, -ry, f * rx, ry],
+      ])
+        group
+          .append("line")
+          .attr("x1", x1)
+          .attr("x2", x2)
+          .attr("y1", y1)
+          .attr("y2", y2)
+          .attr("stroke", f ? "#293344" : "#63728b");
+    }
+    const coords = ([a, b, c, d]) => [
+      (rx * (a - c)) / span,
+      (ry * (d - b)) / span,
+    ];
+    const dots = group
+      .selectAll("circle")
+      .data(points)
+      .join("circle")
+      .attr("cx", (d) => coords(d.axes)[0])
+      .attr("cy", (d) => coords(d.axes)[1])
+      .attr("fill", "#779bff")
+      .attr("opacity", 0.75)
+      .attr("r", points.length > 300 ? 3 : 5);
+    const names = ["Art", "Story", "Characters", "World"];
+    const positions = [
+      [rx, 0],
+      [0, -ry],
+      [-rx, 0],
+      [0, ry],
+    ];
+    const labels = positions.map(([x, y], i) =>
+      group
+        .append("text")
+        .attr("x", x)
+        .attr("y", y ? y + Math.sign(y) * 20 + 4 : -12)
+        .attr("text-anchor", x ? (x < 0 ? "start" : "end") : "middle")
+        .style("fill", colors[i])
+        .style("font-weight", 650),
+    );
+    const selected = group
+      .append("circle")
+      .attr("r", 8)
+      .attr("fill", "none")
+      .attr("stroke", "white")
+      .attr("pointer-events", "none");
+    const shape = group
+      .append("polygon")
+      .attr("fill", "#65e1ce14")
+      .attr("stroke", colors[0])
+      .attr("pointer-events", "none");
+    const pick = body.append("select").attr("aria-label", "Inspect scores");
+    pick
+      .selectAll("option")
+      .data(points)
+      .join("option")
+      .text(
+        (d) =>
+          d.title +
+          (d.date
+            ? " · " + date(d.date) + (d.ch !== null ? " · Ch. " + d.ch : "")
+            : ""),
+      );
+    const note = body.append("p");
+    function inspect(i) {
+      const d = points[i];
+      pick.property("selectedIndex", i);
+      const [x, y] = coords(d.axes);
+      selected.attr("cx", x).attr("cy", y);
+      shape.attr(
+        "points",
+        positions
+          .map(([x, y], k) =>
+            [(x * d.axes[k]) / 10, (y * d.axes[k]) / 10].join(","),
+          )
+          .join(" "),
+      );
+      labels.forEach((l, k) => l.text(names[k] + " " + d.axes[k]));
+      note.text(
+        "Diamond · selected scores out of 10. Dots · score differences up to " +
+          span +
+          " points on each axis. Use the list for overlapping titles.",
+      );
+    }
+    dots
+      .style("cursor", "pointer")
+      .on("click", (_, d) => inspect(points.indexOf(d)));
+    tip(
+      dots,
+      (d) =>
+        d.title + "\n" + d.axes.map((v, k) => names[k] + " " + v).join(" · "),
+    );
+    pick.on("change", () => inspect(pick.node().selectedIndex));
+    inspect(0);
+  }
+  menu.on("change", show);
+  show();
 }

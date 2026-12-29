@@ -447,3 +447,14 @@ select {
     transition: none;
   }
 }
+.race .runner {
+  grid-template-columns: 24px minmax(90px, 21%) 1fr 60px;
+}
+@media (max-width: 520px) {
+  .race .runner {
+    grid-template-columns: 15px 31% 1fr 48px;
+  }
+  .player output {
+    max-width: 105px;
+  }
+}

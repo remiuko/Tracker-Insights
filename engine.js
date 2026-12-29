@@ -36,6 +36,7 @@ function library(input) {
         kind,
         date: new Date(t),
         ch: numeric(row.ch),
+        axes: kind === "Review" ? dimensions(row) : null,
         rating: kind === "Review" ? score(row) : null,
       });
     }
@@ -49,6 +50,7 @@ function library(input) {
       title,
       genre,
       rating: score(r),
+      axes: dimensions(r),
       events: events.sort((a, b) => a.date - b.date),
     };
   });
@@ -98,6 +100,8 @@ function sample() {
   let seed = 59;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const rating = () => ({
+    characters: Math.round(60 + random() * 40) / 10,
+    world: Math.round(60 + random() * 40) / 10,
     story: Math.round(65 + random() * 35) / 10,
     art: Math.round(60 + random() * 40) / 10,
   });
@@ -253,3 +257,29 @@ function replayData(records, mode = "score") {
   return { frames, longest, returns, multi, days: byDay.size };
 }
 if (typeof module !== "undefined") module.exports.replayData = replayData;
+
+function dimensions(row) {
+  const v = ["art", "story", "characters", "world"].map((k) => numeric(row[k]));
+  return v.every((n) => n !== null && n <= 10) ? v : null;
+}
+function clashFrames(steps, rows, start, end) {
+  const table = new Map(),
+    frames = [];
+  for (const [time, updates] of steps) {
+    const date = new Date(time);
+    if (date >= end) break;
+    for (const [id, value] of updates)
+      if (rows[id] && Number.isFinite(value))
+        table.set(id, { id, title: rows[id].title, value });
+    if (date >= start && table.size)
+      frames.push({
+        date,
+        leaders: [...table.values()]
+          .sort((a, b) => b.value - a.value || a.title.localeCompare(b.title))
+          .slice(0, 8),
+      });
+  }
+  return frames;
+}
+if (typeof module !== "undefined")
+  Object.assign(module.exports, { dimensions, clashFrames });

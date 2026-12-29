@@ -30,3 +30,9 @@ Open **Tracker Insights** in Clean Tracker’s data sidebar. The sibling site at
 Open Replay from the tracker dashboard or standalone site. Choose a period, press Play or scrub to a recorded date. The top eight rank by latest scored review or cumulative distinct logged days per title. Rankings start fresh in the selected window, with one frame per relevant date and alphabetical ties. These rankings are independent of Clean Tracker’s Face-Off scores.
 
 Compare two titles using the score chart and filter the timeline to inspect the underlying records. The timeline loads 40 at a time. Streaks count consecutive local dates with any record. Multi-title days require at least two different titles. Returns count gaps of 30 or more calendar days between records for the same title within the period. A logging gap does not prove a reading break.
+
+## Rating map and Clash replay
+
+The Ratings map plots Art minus Characters horizontally and Story minus World vertically. Select a point or choose a record to see the four independent 0–10 values on the diamond. The selector includes overlapping points. Records need all four scores.
+
+When opened inside Clean Tracker, Replay also accepts timestamped Clash point updates from the tracker. It shows up to eight participating titles and carries forward prior results at the start of the selected range. Standings are reconstructed under the current scoring rules. Standard standalone JSON imports lack these updates.
