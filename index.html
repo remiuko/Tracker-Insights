@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'"
+    />
+    <title>Tracker Insights</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <h1>
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M1 15l7-4v17l-7 4zm11-9 7-4v21l-7 4zm11 4 7-4v13l-7 4z"
+            /></svg
+          >Tracker <span>Insights</span>
+        </h1>
+        <nav>
+          <button aria-pressed="true">Trends</button><button>Ratings</button
+          ><button>Taste</button>
+        </nav>
+        <button id="data">
+          <svg viewBox="0 0 24 24">
+            <path d="M5 16v4h14v-4M12 15V3m-5 5 5-5 5 5" /></svg
+          >Import JSON
+        </button>
+        <input type="file" hidden accept=".json,application/json" id="file" />
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="heading">
+        <div>
+          <div id="source"></div>
+          <h2>Reading trends</h2>
+        </div>
+        <div class="ranges">
+          <button>3M</button><button>6M</button
+          ><button aria-pressed="true">12M</button><button>All</button>
+        </div>
+      </div>
+      <div id="stats"></div>
+      <div id="charts"></div>
+      <footer>
+        Processed on this device · No uploads or account required
+        <button id="reset" hidden>Show sample data</button>
+      </footer>
+    </main>
+    <dialog>
+      <h3>Import your library</h3>
+      <p>
+        Choose a Clean Tracker JSON export or full backup. Only title metadata,
+        progress, dates and scores are used. Your data stays in memory until you
+        refresh or return to the sample.
+      </p>
+      <p id="error" role="alert"></p>
+      <button id="cancel">Cancel</button>
+      <button id="choose">Choose JSON file</button>
+    </dialog>
+    <div id="tip" hidden></div>
+    <script src="d3.min.js"></script>
+    <script src="engine.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

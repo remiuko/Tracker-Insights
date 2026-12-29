@@ -1,0 +1,716 @@
+const $ = (s) => document.querySelector(s),
+  select = d3.select;
+const colors = [
+  "#65e1ce",
+  "#b09afa",
+  "#ff967f",
+  "#f0cb70",
+  "#76baff",
+  "#eb95c6",
+  "#97c47a",
+  "#acb5c7",
+];
+const date = d3.timeFormat("%d %b %Y"),
+  month = d3.timeFormat("%b %Y");
+let rows = sample(),
+  demo = true,
+  tab = 0,
+  period = 12,
+  frame,
+  events,
+  start,
+  end,
+  months,
+  genreFilter = null;
+const fmt = (n) => (n == null ? "—" : n.toFixed(2));
+function stat(label, value, note) {
+  const el = select("#stats").append("section").text(label);
+  el.append("b").text(value);
+  el.append("small").text(note);
+}
+function card(name, note, wide = false) {
+  const el = select("#charts").append("section").classed("wide", wide);
+  const head = el.append("div").attr("class", "title").append("div");
+  head.append("h3").text(name);
+  head.append("p").text(note);
+  return el;
+}
+function empty(el) {
+  el.append("p")
+    .attr("class", "empty")
+    .text("No matching records. Try a wider range or import more entries.");
+}
+function svg(el, height = 230) {
+  const s = el
+    .append("svg")
+    .attr("class", "chart")
+    .attr("height", height)
+    .attr("role", "img")
+    .attr("aria-label", el.select("h3").text());
+  return [s, s.node().clientWidth, height];
+}
+function tip(nodes, label) {
+  nodes
+    .on("pointerenter pointermove pointerdown", (e, d) => {
+      const t = $("#tip");
+      t.textContent = label(d);
+      t.hidden = false;
+      t.style.left =
+        Math.max(4, Math.min(innerWidth - t.offsetWidth - 6, e.clientX + 12)) +
+        "px";
+      t.style.top = Math.max(4, e.clientY - t.offsetHeight - 12) + "px";
+    })
+    .on("pointerleave pointercancel", hide);
+}
+function hide() {
+  $("#tip").hidden = true;
+}
+window.addEventListener("scroll", hide, true);
+document.addEventListener("pointerdown", hide, true);
+function axes(s, x, y, format) {
+  const [l, r] = x.range(),
+    b = y.range()[0];
+  s.append("g")
+    .attr("transform", "translate(" + l + ",0)")
+    .call(
+      d3
+        .axisLeft(y)
+        .ticks(5, format)
+        .tickSize(l - r)
+        .tickPadding(9),
+    );
+  const axis = d3
+    .axisBottom(x)
+    .ticks(Math.max(2, Math.floor((r - l) / 74)))
+    .tickSize(0)
+    .tickPadding(10);
+  if (x.domain()[0] instanceof Date) {
+    const step = Math.ceil(
+      months.length / Math.max(1, Math.floor((r - l) / 60)),
+    );
+    axis
+      .tickValues(months.filter((_, i) => i % step === 0))
+      .tickFormat(d3.timeFormat(months.length > 12 ? "%b ’%y" : "%b"));
+  }
+  s.append("g")
+    .attr("transform", "translate(0," + b + ")")
+    .call(axis);
+}
+function legend(el, names) {
+  el.append("div")
+    .attr("class", "legend")
+    .selectAll("span")
+    .data(names)
+    .join("span")
+    .style("--c", (_, i) => colors[i])
+    .text((d) => d);
+}
+function progress() {
+  const el = card(
+    "Chapter progress",
+    "Highest recorded chapters by title. Lines connect recorded checkpoints only.",
+    true,
+  );
+  const groups = Array.from(
+    d3
+      .group(
+        events.filter((e) => e.ch !== null),
+        (e) => e.id,
+      )
+      .values(),
+  )
+    .sort((a, b) => d3.max(b, (e) => e.ch) - d3.max(a, (e) => e.ch))
+    .slice(0, 5);
+  if (!groups.length) return empty(el);
+  const [s, w, h] = svg(el, 285),
+    compact = w < 570;
+  const x = d3.scaleTime([start, end], [40, w - (compact ? 15 : 188)]),
+    y = d3
+      .scaleLinear([0, d3.max(groups.flat(), (e) => e.ch) || 1], [h - 32, 14])
+      .nice();
+  axes(s, x, y);
+  const clip = s
+    .append("clipPath")
+    .attr("id", "reveal")
+    .append("rect")
+    .attr("height", h);
+  const line = d3
+    .line()
+    .x((d) => x(d.date))
+    .y((d) => y(d.ch));
+  const layer = s.append("g").attr("clip-path", "url(#reveal)");
+  const series = groups.map((list, i) => {
+    const c = colors[i];
+    layer
+      .append("path")
+      .attr("d", line(list))
+      .attr("fill", "none")
+      .attr("stroke", c)
+      .attr("stroke-width", 2.2);
+    const dots = layer
+      .append("g")
+      .selectAll("circle")
+      .data(list)
+      .join("circle")
+      .attr("cx", (d) => x(d.date))
+      .attr("cy", (d) => y(d.ch))
+      .attr("r", list.length > 100 ? 1.5 : 3)
+      .attr("fill", c)
+      .attr("stroke", "#131821")
+      .attr("stroke-width", 0.8);
+    tip(
+      dots,
+      (d) => d.title + " · Ch. " + d.ch + "\n" + date(d.date) + " · " + d.kind,
+    );
+    const head = s.append("g").attr("pointer-events", "none");
+    head.append("circle").attr("r", 4).attr("fill", c);
+    if (!compact) head.append("line").attr("stroke", c).attr("opacity", 0.38);
+    if (!compact)
+      head.append("text").attr("class", "tag").style("fill", c).attr("x", 10);
+    return { list, head };
+  });
+  if (compact)
+    legend(
+      el,
+      groups.map((a) => a[0].title),
+    );
+  const player = el.append("div").attr("class", "player");
+  const play = player.append("button").text("▷  Play");
+  const slider = player
+    .append("input")
+    .attr("type", "range")
+    .attr("min", 0)
+    .attr("max", 1000)
+    .attr("aria-label", "Replay progress");
+  const out = player.append("output");
+  function draw(v) {
+    const t = +start + ((end - start - 1) * v) / 1000;
+    slider.property("value", v);
+    out.text(month(new Date(t)));
+    clip.attr("width", x(t) + 4);
+    const labels = [];
+    for (const { list, head } of series) {
+      const j = d3.bisector((d) => +d.date).right(list, t),
+        a = list[j - 1],
+        b = list[j];
+      head.attr("display", a ? null : "none");
+      if (!a) continue;
+      const yy = y(
+        b ? a.ch + ((b.ch - a.ch) * (t - a.date)) / (b.date - a.date) : a.ch,
+      );
+      head.attr("transform", "translate(" + x(b ? t : a.date) + "," + yy + ")");
+      if (!compact)
+        labels.push({
+          yy,
+          head,
+          dx: x(t) - x(b ? t : a.date),
+          text: head
+            .select("text")
+            .text(
+              (a.title.length > 18 ? a.title.slice(0, 16) + "…" : a.title) +
+                " · " +
+                a.ch,
+            ),
+        });
+    }
+    let last = 0;
+    labels
+      .sort((a, b) => a.yy - b.yy)
+      .forEach(({ text, yy, head, dx }, i) => {
+        last = Math.min(
+          h - 30 - 18 * (labels.length - i - 1),
+          Math.max(yy, last + 18),
+        );
+        head
+          .select("line")
+          .attr("x2", dx + 7)
+          .attr("y2", last - yy);
+        text.attr("x", dx + 12).attr("y", last - yy + 4);
+        if (text.node().getComputedTextLength() > 170)
+          text.attr("textLength", 170).attr("lengthAdjust", "spacingAndGlyphs");
+      });
+  }
+  function stop() {
+    cancelAnimationFrame(frame);
+    frame = null;
+    play.text("▷  Play");
+  }
+  slider.on("input", () => {
+    stop();
+    draw(+slider.property("value"));
+  });
+  play.on("click", () => {
+    if (frame) return stop();
+    const offset = performance.now() - 8 * (+slider.property("value") % 1000);
+    play.text("Ⅱ  Pause");
+    function tick(now) {
+      const v = Math.min(1000, Math.max(0, (now - offset) / 8));
+      draw(v);
+      if (v < 1000) frame = requestAnimationFrame(tick);
+      else stop();
+    }
+    frame = requestAnimationFrame(tick);
+  });
+  draw(1000);
+}
+function calendar() {
+  const el = card(
+    "Activity calendar",
+    "Daily reviews, journal entries and progress updates.",
+  );
+  if (!events.length) return empty(el);
+  const counts = d3.rollup(
+    events,
+    (a) => a.length,
+    (e) => +d3.timeDay(e.date),
+  );
+  const first = d3.timeSunday(start),
+    weeks = d3.timeWeeks(first, end);
+  const box = el.append("div").style("overflow-x", "auto");
+  const step = Math.min(
+    27,
+    Math.max(10, (box.node().clientWidth - 33) / weeks.length),
+  );
+  const s = box
+    .append("svg")
+    .attr("width", 33 + weeks.length * step)
+    .attr("height", 30 + 7 * step);
+  const shade = d3
+    .scaleSequential(["#386f77", "#6debd0"])
+    .domain([1, d3.max(counts.values()) || 1]);
+  const days = s
+    .selectAll("rect")
+    .data(d3.timeDays(start, end))
+    .join("rect")
+    .attr("x", (d) => 32 + step * d3.timeWeek.count(first, d))
+    .attr("y", (d) => 25 + step * d.getDay())
+    .attr("width", step - 2)
+    .attr("height", step - 2)
+    .attr("rx", 2)
+    .attr("fill", (d) => (counts.has(+d) ? shade(counts.get(+d)) : "#222c3a"));
+  tip(days, (d) => date(d) + " · " + (counts.get(+d) || 0) + " records");
+  function label(x, y, t) {
+    s.append("text")
+      .attr("x", x)
+      .attr("y", y)
+      .attr("fill", "#a0a9ba")
+      .attr("font-size", 11)
+      .text(t);
+  }
+  months.forEach((d) =>
+    label(32 + step * d3.timeWeek.count(first, d), 15, d3.timeFormat("%b")(d)),
+  );
+  ["Mon", "Wed", "Fri"].forEach((t, i) =>
+    label(0, 28 + step * (1.5 + i * 2), t),
+  );
+  el.append("p").text(
+    "Brighter days have more records. Blank days have none logged.",
+  );
+}
+function mix() {
+  const el = card(
+    "Genre mix",
+    "Share of monthly records by first listed genre.",
+  );
+  if (!events.length) return empty(el);
+  const names = d3
+    .rollups(
+      events,
+      (a) => a.length,
+      (d) => d.genre,
+    )
+    .sort((a, b) => b[1] - a[1])
+    .map((a) => a[0]);
+  const keys = names.slice(0, 5);
+  if (names.length > 5) keys.push("Other genres");
+  const byMonth = d3.group(events, (d) => +d3.timeMonth(d.date));
+  const series = months.map((t) => {
+    const list = byMonth.get(+t) || [];
+    return {
+      t,
+      n: list.length,
+      counts: d3.rollup(
+        list,
+        (a) => a.length,
+        (e) => Math.min(5, names.indexOf(e.genre)),
+      ),
+    };
+  });
+  const [s, w, h] = svg(el, 157),
+    x = d3.scaleTime([start, end], [43, w - 10]),
+    y = d3.scaleLinear([0, 1], [h - 29, 10]);
+  axes(s, x, y, ".0%");
+  const stack = d3
+    .stack()
+    .keys(d3.range(keys.length))
+    .value((d, k) => d.counts.get(k) || 0)
+    .offset(d3.stackOffsetExpand)(series);
+  stack.forEach((layer, i) => {
+    const area = d3
+      .area()
+      .defined((d) => d.data.n)
+      .x((d) => x(d.data.t))
+      .y0((d) => y(d[0]))
+      .y1((d) => y(d[1]))
+      .curve(d3.curveStepAfter);
+    const spans = layer.flatMap((d) => [
+      d,
+      Object.assign([...d], {
+        data: { ...d.data, t: new Date(+d3.timeMonth.offset(d.data.t, 1) - 1) },
+      }),
+    ]);
+    s.append("path")
+      .attr("fill", colors[i])
+      .attr("opacity", 0.85)
+      .attr("d", area(spans));
+  });
+  tip(
+    s
+      .selectAll("rect")
+      .data(series)
+      .join("rect")
+      .attr("x", (d) => x(d.t))
+      .attr("width", (d) => x(d3.timeMonth.offset(d.t, 1)) - x(d.t))
+      .attr("height", h - 29)
+      .attr("fill", "transparent"),
+    (d) =>
+      month(d.t) +
+      "\n" +
+      keys.map((k, i) => k + " · " + (d.counts.get(i) || 0)).join("\n"),
+  );
+  legend(el, keys);
+}
+function ratings() {
+  const rated = events.filter((e) => e.rating !== null);
+  stat("Scored reviews", rated.length, "In selected period");
+  stat("Average score", fmt(d3.mean(rated, (e) => e.rating)), "Per review");
+  stat(
+    "Titles scored",
+    new Set(rated.map((e) => e.id)).size,
+    "With dated reviews",
+  );
+  const changes = Array.from(d3.group(rated, (e) => e.id).values())
+    .filter((a) => a.length > 1)
+    .map((a) => ({ title: a[0].title, delta: a.at(-1).rating - a[0].rating }))
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  stat(
+    "Largest shift",
+    changes.length ? d3.format("+.2f")(changes[0].delta) : "—",
+    changes[0]?.title || "Needs repeat reviews",
+  );
+  const el = card(
+    "Monthly scores",
+    "Mean review score and low–high range. Gaps indicate missing scores.",
+  );
+  const scatter = card(
+    "Score by chapter",
+    "Each dot is a scored review with a chapter number.",
+  );
+  if (!rated.length) {
+    empty(el);
+    return empty(scatter);
+  }
+  const grouped = d3.group(rated, (e) => +d3.timeMonth(e.date));
+  const data = months.map((t) => {
+    const scores = (grouped.get(+t) || []).map((e) => e.rating);
+    return {
+      t,
+      low: d3.min(scores),
+      high: d3.max(scores),
+      mean: d3.mean(scores),
+      n: scores.length,
+    };
+  });
+  const [s, w, h] = svg(el),
+    x = d3.scaleTime([start, end], [32, w - 15]),
+    y = d3.scaleLinear([0, 10], [h - 30, 8]);
+  axes(s, x, y);
+  const mid = (d) => x((+d.t + +d3.timeMonth.offset(d.t, 1)) / 2);
+  s.append("path")
+    .attr("fill", colors[0])
+    .attr("opacity", 0.15)
+    .attr(
+      "d",
+      d3
+        .area()
+        .defined((d) => d.n)
+        .x(mid)
+        .y0(y(0))
+        .y1((d) => y(d.mean))(data),
+    );
+  s.append("path")
+    .attr("fill", "none")
+    .attr("stroke", colors[0])
+    .attr("stroke-width", 2)
+    .attr(
+      "d",
+      d3
+        .line()
+        .defined((d) => d.n)
+        .x(mid)
+        .y((d) => y(d.mean))(data),
+    );
+  const points = s
+    .selectAll(".month")
+    .data(data.filter((d) => d.n))
+    .join("g")
+    .attr("transform", (d) => "translate(" + mid(d) + ",0)");
+  points
+    .append("line")
+    .attr("stroke", colors[1])
+    .attr("stroke-width", 3)
+    .attr("y1", (d) => y(d.low))
+    .attr("y2", (d) => y(d.high));
+  points
+    .append("circle")
+    .attr("r", 5)
+    .attr("cy", (d) => y(d.mean))
+    .attr("fill", colors[0]);
+  tip(
+    points,
+    (d) =>
+      month(d.t) +
+      " · " +
+      d.n +
+      " reviews\nMean " +
+      fmt(d.mean) +
+      " · " +
+      fmt(d.low) +
+      "–" +
+      fmt(d.high),
+  );
+  legend(el, ["Mean", "Range"]);
+  const list = rated.filter((d) => d.ch !== null);
+  if (!list.length) return empty(scatter);
+  const [plot, width] = svg(scatter),
+    max = d3.max(list, (d) => d.ch) || 1;
+  const player = scatter
+    .append("div")
+    .attr("class", "player")
+    .text("Up to chapter");
+  const range = player
+    .append("input")
+    .attr("type", "range")
+    .attr("aria-label", "Maximum chapter")
+    .attr("min", 0)
+    .attr("max", Math.ceil(max))
+    .property("value", Math.ceil(max));
+  const output = player.append("output");
+  function update() {
+    const limit = +range.property("value");
+    output.text(limit);
+    plot.selectAll("*").remove();
+    const axis = d3.scaleLinear([0, limit || 1], [32, width - 16]);
+    axes(plot, axis, y);
+    tip(
+      plot
+        .selectAll("circle")
+        .data(list.filter((d) => d.ch <= limit))
+        .join("circle")
+        .attr("r", 4)
+        .attr("fill", colors[4])
+        .attr("opacity", 0.7)
+        .attr("cx", (d) => axis(d.ch))
+        .attr("cy", (d) => y(d.rating)),
+      (d) =>
+        d.title +
+        " · Ch. " +
+        d.ch +
+        "\n" +
+        date(d.date) +
+        " · " +
+        fmt(d.rating),
+    );
+  }
+  range.on("input", update);
+  update();
+}
+function taste() {
+  const grouped = d3
+    .groups(rows, (r) => r.genre)
+    .sort((a, b) => b[1].length - a[1].length);
+  stat("Titles", rows.length, "Entire library");
+  stat("Primary genres", grouped.length, "First listed genre");
+  stat(
+    "Average score",
+    fmt(d3.mean(rows, (r) => r.rating)),
+    "Rated titles only",
+  );
+  stat("Largest group", grouped[0]?.[1].length || 0, grouped[0]?.[0] || "—");
+  const el = card(
+    "Taste wheel",
+    "Choose a genre to explore its titles. Each outer segment is one title.",
+  );
+  if (!rows.length) return empty(el);
+  const list = card("Library", "Current title scores out of 10");
+  const [s, w] = svg(el, 320),
+    g = s.append("g").attr("transform", "translate(" + w / 2 + ",160)");
+  const radius = Math.min(w / 2, 154);
+  const root = d3
+    .hierarchy({
+      children: grouped.map(([genre, children]) => ({ genre, children })),
+    })
+    .count();
+  d3.partition().size([2 * Math.PI, 3])(root);
+  const arc = d3
+    .arc()
+    .startAngle((d) => d.x0)
+    .endAngle((d) => d.x1)
+    .padAngle(0.007)
+    .innerRadius((d) => radius * (d.depth === 1 ? 0.42 : 0.77))
+    .outerRadius((d) => radius * (d.depth === 1 ? 0.75 : 1));
+  const paths = g
+    .selectAll("path")
+    .data(root.descendants().slice(1))
+    .join("path")
+    .attr("d", arc)
+    .attr(
+      "fill",
+      (d) =>
+        colors[grouped.findIndex((a) => a[0] === d.data.genre) % colors.length],
+    )
+    .style("cursor", "pointer")
+    .on("click", (_, d) => show(d.data.genre));
+  tip(paths, (d) => d.data.title || d.data.genre + " · " + d.value + " titles");
+  const count = g
+    .append("text")
+    .attr("text-anchor", "middle")
+    .attr("y", 6)
+    .style("font-size", 22)
+    .style("fill", "white");
+  const menu = list
+    .select(".title")
+    .append("select")
+    .attr("aria-label", "Genre");
+  menu
+    .selectAll("option")
+    .data(["All genres", ...grouped.map((d) => d[0])])
+    .join("option")
+    .text((d) => d);
+  menu.on("change", () => show(grouped[menu.node().selectedIndex - 1]?.[0]));
+  const body = list.append("div").attr("class", "scores");
+  function show(name) {
+    genreFilter = name;
+    menu.node().selectedIndex = grouped.findIndex((a) => a[0] === name) + 1;
+    paths.attr("opacity", (d) =>
+      name && d.data.genre !== name ? 0.13 : d.depth === 1 ? 1 : 0.65,
+    );
+    const items = rows
+      .filter((d) => !name || d.genre === name)
+      .sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
+    count.text(items.length);
+    body.selectAll("*").remove();
+    body.node().scrollTop = 0;
+    for (const item of items) {
+      const row = body.append("div");
+      row.append("span").text(item.title);
+      row.append("strong").text(fmt(item.rating));
+    }
+  }
+  show(genreFilter);
+  legend(
+    el,
+    grouped.map((d) => d[0]),
+  );
+}
+function render() {
+  cancelAnimationFrame(frame);
+  frame = null;
+  hide();
+  $("#stats").replaceChildren();
+  $("#charts").replaceChildren();
+  $(".ranges").hidden = tab === 2;
+  $("h2").textContent = ["Reading trends", "Review ratings", "Reading taste"][
+    tab
+  ];
+  const all = rows.flatMap((d) => d.events).sort((a, b) => a.date - b.date);
+  end = d3.timeMonth.offset(d3.timeMonth(all.at(-1)?.date || new Date()), 1);
+  start = period
+    ? d3.timeMonth.offset(end, -period)
+    : d3.timeMonth(all[0]?.date || new Date());
+  months = d3.timeMonths(start, end);
+  events = all.filter((e) => e.date >= start);
+  $("#source").textContent =
+    (demo ? "Sample data" : "Local library") +
+    " · " +
+    (tab === 2 || !all.length
+      ? rows.length + (rows.length === 1 ? " title" : " titles")
+      : month(start) + " – " + month(months.at(-1)));
+  $("#reset").hidden = demo;
+  if (tab === 2) return taste();
+  if (tab === 1) return ratings();
+  stat(
+    "Active titles",
+    new Set(events.map((d) => d.id)).size,
+    "Of " + rows.length + " titles",
+  );
+  stat(
+    "Days logged",
+    new Set(events.map((d) => +d3.timeDay(d.date))).size,
+    "With dated records",
+  );
+  stat(
+    "Reviews",
+    events.filter((d) => d.kind === "Review").length,
+    "Dated entries",
+  );
+  stat(
+    "Journal entries",
+    events.filter((d) => d.kind === "Journal").length,
+    "Dated entries",
+  );
+  progress();
+  calendar();
+  mix();
+}
+function controls(selector, change) {
+  const buttons = document.querySelectorAll(selector + " button");
+  buttons.forEach(
+    (b, i) =>
+      (b.onclick = () => {
+        buttons.forEach((n) => n.setAttribute("aria-pressed", n === b));
+        change(i);
+        render();
+      }),
+  );
+}
+controls("nav", (i) => (tab = i));
+controls(".ranges", (i) => (period = [3, 6, 12, 0][i]));
+$("#data").onclick = () => {
+  $("#error").textContent = "";
+  $("dialog").showModal();
+};
+$("#cancel").onclick = () => $("dialog").close();
+$("#choose").onclick = () => $("#file").click();
+$("#file").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  e.target.value = "";
+  try {
+    const next = library(JSON.parse(await file.text()));
+    if (!$("dialog").open) return;
+    rows = next;
+    demo = false;
+    genreFilter = null;
+    $("dialog").close();
+    render();
+  } catch {
+    $("#error").textContent =
+      "Unable to read this file. Select a Clean Tracker JSON library or backup.";
+  }
+};
+$("#reset").onclick = () => {
+  rows = sample();
+  demo = true;
+  genreFilter = null;
+  render();
+};
+let timer,
+  lastWidth = innerWidth;
+window.onresize = () => {
+  if (innerWidth === lastWidth) return;
+  lastWidth = innerWidth;
+  clearTimeout(timer);
+  timer = setTimeout(render, 120);
+};
+render();

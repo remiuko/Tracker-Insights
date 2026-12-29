@@ -1,1 +1,17 @@
-# Tracker-Insights
+# Tracker Insights
+
+[Open the dashboard](https://remiuko.github.io/Tracker-Insights/)
+
+A standalone, read-only companion to Clean Tracker. Start with synthetic sample data or choose **Import JSON** for a Clean Tracker library array or a backup containing a library array. Files are parsed in memory. No upload, write-back, analytics service or API key is required. Refreshing restores the sample.
+
+- **Trends** replays up to five titles ranked by highest recorded chapter within the selected months. Lines interpolate between recorded points for playback. Dots are checkpoints. A review, journal entry or latest progress timestamp counts as a record, even if two occur on one day. Days logged counts distinct local dates. Genre share uses the first listed genre to count each record once.
+- **Ratings** shows monthly review averages, ranges, changes from first to last review by title and chapter-level scores. Missing months have no score. The chapter slider only affects the scatter plot.
+- **Taste** groups the entire library by first genre. Choose a segment or use the dropdown to inspect current title scores.
+
+The date window ends in the latest recorded month. Undated totals cannot establish reading history. Scores average available art, story, characters and world scores on a 0–10 scale.
+
+## Development
+
+Serve this folder with `python -m http.server` or open index.html directly. Run `node --test engine.test.js`. Data normalization and fixtures live in engine.js. The renderer in app.js uses vendored D3 v7.9.0 (see D3-LICENSE). GitHub Pages serves main at the repository root.
+
+Chart references include Observable’s [population shares](https://observablehq.com/@d3/u-s-population-by-state-1790-1990) and [area chart with missing data](https://observablehq.com/@d3/area-chart-missing-data/2).
