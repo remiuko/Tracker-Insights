@@ -18,12 +18,24 @@ function library(input) {
     rows.some((r) => typeof r?.title !== "string" || !r.title.trim())
   )
     throw Error("Choose a Clean Tracker export containing titles.");
+  const labels = new Map();
   return rows.map((r, id) => {
-    const title = r.title.trim(),
-      genre =
-        String(r.genre || "")
-          .split(",")[0]
-          .trim() || "Unclassified";
+    const title = r.title.trim();
+    const genres = [
+      ...new Set(
+        String(r.genre || r.genres || "")
+          .split(/[,;|]/)
+          .map((g) => g.trim())
+          .filter(Boolean)
+          .map((g) => {
+            const key = g.toLowerCase();
+            if (!labels.has(key)) labels.set(key, g);
+            return labels.get(key);
+          }),
+      ),
+    ];
+    if (!genres.length) genres.push("Unclassified");
+    const genre = genres[0];
     const events = [];
     function add(row, kind) {
       if (!row) return;
@@ -34,6 +46,8 @@ function library(input) {
         title,
         genre,
         kind,
+        genres,
+        values: kind === "Review" ? axisValues(row) : null,
         date: new Date(t),
         ch: numeric(row.ch),
         coverage: kind === "Review" ? String(row.coverage || "") : "",
@@ -50,6 +64,11 @@ function library(input) {
     return {
       title,
       genre,
+      genres,
+      id,
+      status: String(r.status || "").trim() || "Unknown",
+      read: numeric(r.read),
+      values: axisValues(r),
       rating: score(r),
       axes: dimensions(r),
       events: events.sort((a, b) => a.date - b.date),
@@ -125,7 +144,37 @@ function sample() {
           else journal.push({ ch, t });
         }
       }
-      return { title, genre: genres[i], reviews, journal, ...rating() };
+      const extra = [
+        "Action, War, Drama",
+        "Action, Adventure, Supernatural",
+        "Adventure, Mystery, Action",
+        "Action, Horror, Drama",
+        "Action, Sci-fi",
+        "Action, Drama",
+        "Drama, Adventure",
+        "Action, Fantasy",
+        "Action, Adventure, Drama",
+        "Sci-fi, Drama",
+        "Thriller, Drama",
+        "Drama, Action",
+        "Drama",
+        "Drama",
+        "Action, Drama",
+        "Supernatural, Thriller",
+        "Action, Comedy, Supernatural",
+        "Comedy, Drama",
+      ];
+      return {
+        title,
+        genre: genres[i] + ", " + extra[i],
+        read: ch,
+        status: ["Reading", "Completed", "Reading", "Dropped", "On hold"][
+          i % 5
+        ],
+        reviews,
+        journal,
+        ...rating(),
+      };
     }),
   );
 }
@@ -142,13 +191,12 @@ function patterns(records, from, until, split, mid) {
   let early = 0,
     late = 0;
   for (const e of recent) {
-    if (!genres.has(e.genre)) genres.set(e.genre, [0, 0]);
-    if (e.date < mid) {
-      early++;
-      genres.get(e.genre)[0]++;
-    } else {
-      late++;
-      genres.get(e.genre)[1]++;
+    const first = e.date < mid;
+    if (first) early++;
+    else late++;
+    for (const genre of e.genres || [e.genre]) {
+      if (!genres.has(genre)) genres.set(genre, [0, 0]);
+      genres.get(genre)[first ? 0 : 1]++;
     }
     if (e.rating == null) continue;
     if (!titles.has(e.id)) titles.set(e.id, []);
@@ -185,9 +233,13 @@ function patterns(records, from, until, split, mid) {
   };
 }
 function surprise(rows) {
-  const rated = rows.filter(
-    (r) => r.rating != null && r.genre !== "Unclassified",
-  );
+  const rated = rows
+    .filter((r) => r.rating != null)
+    .flatMap((r) =>
+      (r.genres || [r.genre])
+        .filter((g) => g !== "Unclassified")
+        .map((genre) => ({ ...r, genre })),
+    );
   const groups = new Map();
   for (const r of rated) {
     const g = groups.get(r.genre) || { n: 0, sum: 0 };
@@ -261,8 +313,13 @@ function replayData(records, mode = "score", granular = false) {
 }
 if (typeof module !== "undefined") module.exports.replayData = replayData;
 
+function axisValues(row) {
+  return ["art", "story", "characters", "world"]
+    .map((k) => numeric(row[k]))
+    .map((v) => (v <= 10 ? v : null));
+}
 function dimensions(row) {
-  const v = ["art", "story", "characters", "world"].map((k) => numeric(row[k]));
+  const v = axisValues(row);
   return v.every((n) => n !== null && n <= 10) ? v : null;
 }
 function clashFrames(steps, rows, start, end) {
@@ -356,3 +413,41 @@ function sampleClashes(titles) {
   });
 }
 if (typeof module !== "undefined") module.exports.sampleClashes = sampleClashes;
+
+// Only build visible rings. Re-root on each selection to avoid enumerating
+// every permutation of a title's genres. Each level conserves total weight.
+function genreTree(items, path = [], depth = 3) {
+  const group = { path, items, weight: items.length, children: [] };
+  function expand(node, entries, left) {
+    if (!left) return;
+    const buckets = new Map();
+    for (const { row, weight } of entries) {
+      const rest = row.genres.filter((g) => !node.path.includes(g));
+      for (const name of rest) {
+        if (!buckets.has(name)) buckets.set(name, []);
+        buckets.get(name).push({ row, weight: weight / rest.length });
+      }
+    }
+    for (const [name, parts] of buckets) {
+      const child = {
+        name,
+        path: [...node.path, name],
+        items: parts.map((p) => p.row),
+        weight: parts.reduce((n, p) => n + p.weight, 0),
+        children: [],
+      };
+      node.children.push(child);
+      if (child.weight / group.weight > 0.006) expand(child, parts, left - 1);
+    }
+    node.children.sort(
+      (a, b) => b.weight - a.weight || a.name.localeCompare(b.name),
+    );
+  }
+  expand(
+    group,
+    items.map((row) => ({ row, weight: 1 })),
+    depth,
+  );
+  return group;
+}
+if (typeof module !== "undefined") module.exports.genreTree = genreTree;

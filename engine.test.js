@@ -181,3 +181,28 @@ assert.equal(covered.events[0].coverage, "Ch. 0–200");
   assert.equal(frames.at(-1).leaders.length, 8);
   assert.ok(new Set(frames.map((f) => f.leaders[0].id)).size > 1);
 }
+const { genreTree } = require("./engine");
+const multiple = library([
+  {
+    title: "One",
+    genre: "Action, Fantasy, Drama, Action, Mystery, fantasy",
+    status: "Completed",
+    art: 7,
+    story: 9,
+  },
+  { title: "Two", genres: ["fantasy", "Action"] },
+]);
+assert.deepEqual(multiple[0].values, [7, 9, null, null]);
+assert.deepEqual(multiple[0].genres, ["Action", "Fantasy", "Drama", "Mystery"]);
+assert.equal(multiple[0].status, "Completed");
+const tree = genreTree(multiple);
+assert.equal(
+  tree.children.reduce((n, c) => n + c.weight, 0),
+  2,
+);
+assert.equal(tree.children.find((c) => c.name === "Fantasy").items.length, 2);
+assert.equal(
+  genreTree([multiple[0]], ["Drama", "Fantasy", "Mystery"]).children[0].name,
+  "Action",
+);
+assert.equal(genreTree([multiple[0]], multiple[0].genres).children.length, 0);

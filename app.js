@@ -25,18 +25,25 @@ let rows = [],
   start,
   end,
   months,
-  genreFilter = null;
+  genreFilter = [];
 const fmt = (n) => (n == null ? "—" : n.toFixed(2));
 function stat(label, value, note) {
   const el = select("#stats").append("section").text(label);
   el.append("b").text(value);
-  el.append("small").text(note);
+  el.attr("title", note).attr("aria-label", label + " " + value + " · " + note);
 }
 function card(name, note, wide = false) {
   const el = select("#charts").append("section").classed("wide", wide);
   const head = el.append("div").attr("class", "title").append("div");
   head.append("h3").text(name);
-  head.append("p").text(note);
+  if (note) {
+    const details = head.append("details");
+    details
+      .append("summary")
+      .attr("aria-label", "About " + name)
+      .text("i");
+    details.append("p").text(note);
+  }
   return el;
 }
 function empty(el) {
@@ -116,7 +123,7 @@ function progress() {
   const el = card(
     "Chapter progress",
     "Highest recorded chapters by title. Lines connect recorded checkpoints only.",
-    true,
+    false,
   );
   const groups = Array.from(
     d3
@@ -129,7 +136,7 @@ function progress() {
     .sort((a, b) => d3.max(b, (e) => e.ch) - d3.max(a, (e) => e.ch))
     .slice(0, 5);
   if (!groups.length) return empty(el);
-  const [s, w, h] = svg(el, 285),
+  const [s, w, h] = svg(el, 205),
     compact = w < 570;
   const x = d3.scaleTime([start, end], [40, w - (compact ? 15 : 188)]),
     y = d3
@@ -264,7 +271,8 @@ function progress() {
 function calendar() {
   const el = card(
     "Activity calendar",
-    "Daily reviews, journal entries and progress updates.",
+    "Daily reviews, journal entries and progress updates. Brighter days have more records.",
+    true,
   );
   if (!events.length) return empty(el);
   const counts = d3.rollup(
@@ -311,27 +319,31 @@ function calendar() {
   ["Mon", "Wed", "Fri"].forEach((t, i) =>
     label(0, 28 + step * (1.5 + i * 2), t),
   );
-  el.append("p").text(
-    "Brighter days have more records. Blank days have none logged.",
-  );
 }
 function mix() {
   const el = card(
     "Genre mix",
-    "Share of monthly records by first listed genre.",
+    "Monthly activity. Each record is divided evenly across its genres.",
   );
   if (!events.length) return empty(el);
+  const weighted = events.flatMap((e) =>
+    e.genres.map((genre) => ({
+      genre,
+      date: e.date,
+      weight: 1 / e.genres.length,
+    })),
+  );
   const names = d3
     .rollups(
-      events,
-      (a) => a.length,
+      weighted,
+      (a) => d3.sum(a, (e) => e.weight),
       (d) => d.genre,
     )
     .sort((a, b) => b[1] - a[1])
     .map((a) => a[0]);
   const keys = names.slice(0, 5);
   if (names.length > 5) keys.push("Other genres");
-  const byMonth = d3.group(events, (d) => +d3.timeMonth(d.date));
+  const byMonth = d3.group(weighted, (d) => +d3.timeMonth(d.date));
   const series = months.map((t) => {
     const list = byMonth.get(+t) || [];
     return {
@@ -339,12 +351,12 @@ function mix() {
       n: list.length,
       counts: d3.rollup(
         list,
-        (a) => a.length,
+        (a) => d3.sum(a, (e) => e.weight),
         (e) => Math.min(5, names.indexOf(e.genre)),
       ),
     };
   });
-  const [s, w, h] = svg(el, 157),
+  const [s, w, h] = svg(el, 226),
     x = d3.scaleTime([start, end], [43, w - 10]),
     y = d3.scaleLinear([0, 1], [h - 29, 10]);
   axes(s, x, y, ".0%");
@@ -384,7 +396,12 @@ function mix() {
     (d) =>
       month(d.t) +
       "\n" +
-      keys.map((k, i) => k + " · " + (d.counts.get(i) || 0)).join("\n"),
+      keys
+        .map(
+          (k, i) =>
+            k + " · " + d3.format(".1%")((d.counts.get(i) || 0) / (d.n || 1)),
+        )
+        .join("\n"),
   );
   legend(el, keys);
 }
@@ -535,23 +552,25 @@ function ratings() {
   update();
 }
 function taste() {
-  const grouped = d3
-    .groups(rows, (r) => r.genre)
-    .sort((a, b) => b[1].length - a[1].length);
   stat("Titles", rows.length, "Entire library");
-  stat("Primary genres", grouped.length, "First listed genre");
+  stat(
+    "Genres",
+    new Set(rows.flatMap((r) => r.genres).filter((g) => g !== "Unclassified"))
+      .size,
+    "All listed genres",
+  );
+  stat(
+    "Multi-genre",
+    rows.filter((r) => r.genres.length > 1).length,
+    "Two or more genres",
+  );
   stat(
     "Average score",
     fmt(d3.mean(rows, (r) => r.rating)),
     "Rated titles only",
   );
-  stat("Largest group", grouped[0]?.[1].length || 0, grouped[0]?.[0] || "—");
-  const el = card(
-    "Taste wheel",
-    "Choose a genre to explore its titles. Each outer segment is one title.",
-  );
-  if (!rows.length) return empty(el);
-  const list = card("Library", "Current title scores out of 10");
+  genreWheel();
+  investment();
   const pick = surprise(rows);
   card(
     "Unexpected favourite",
@@ -566,83 +585,16 @@ function taste() {
           " rated titles in " +
           pick.genre +
           " on average."
-      : "No title stands out by half a point or more against at least three other rated titles in the same primary genre.",
+      : "No title stands out by half a point or more against at least three other rated titles in a shared genre.",
     true,
-  );
-  const [s, w] = svg(el, 320),
-    g = s.append("g").attr("transform", "translate(" + w / 2 + ",160)");
-  const radius = Math.min(w / 2, 154);
-  const root = d3
-    .hierarchy({
-      children: grouped.map(([genre, children]) => ({ genre, children })),
-    })
-    .count();
-  d3.partition().size([2 * Math.PI, 3])(root);
-  const arc = d3
-    .arc()
-    .startAngle((d) => d.x0)
-    .endAngle((d) => d.x1)
-    .padAngle(0.007)
-    .innerRadius((d) => radius * (d.depth === 1 ? 0.42 : 0.77))
-    .outerRadius((d) => radius * (d.depth === 1 ? 0.75 : 1));
-  const paths = g
-    .selectAll("path")
-    .data(root.descendants().slice(1))
-    .join("path")
-    .attr("d", arc)
-    .attr(
-      "fill",
-      (d) =>
-        colors[grouped.findIndex((a) => a[0] === d.data.genre) % colors.length],
-    )
-    .style("cursor", "pointer")
-    .on("click", (_, d) => show(d.data.genre));
-  tip(paths, (d) => d.data.title || d.data.genre + " · " + d.value + " titles");
-  const count = g
-    .append("text")
-    .attr("text-anchor", "middle")
-    .attr("y", 6)
-    .style("font-size", 22)
-    .style("fill", "white");
-  const menu = list
-    .select(".title")
-    .append("select")
-    .attr("aria-label", "Genre");
-  menu
-    .selectAll("option")
-    .data(["All genres", ...grouped.map((d) => d[0])])
-    .join("option")
-    .text((d) => d);
-  menu.on("change", () => show(grouped[menu.node().selectedIndex - 1]?.[0]));
-  const body = list.append("div").attr("class", "scores");
-  function show(name) {
-    genreFilter = name;
-    menu.node().selectedIndex = grouped.findIndex((a) => a[0] === name) + 1;
-    paths.attr("opacity", (d) =>
-      name && d.data.genre !== name ? 0.13 : d.depth === 1 ? 1 : 0.65,
-    );
-    const items = rows
-      .filter((d) => !name || d.genre === name)
-      .sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
-    count.text(items.length);
-    body.selectAll("*").remove();
-    body.node().scrollTop = 0;
-    for (const item of items) {
-      const row = body.append("div");
-      row.append("span").text(item.title);
-      row.append("strong").text(fmt(item.rating));
-    }
-  }
-  show(genreFilter);
-  legend(
-    el,
-    grouped.map((d) => d[0]),
   );
 }
 function render() {
   cancelAnimationFrame(frame);
   frame = null;
   hide();
+  $("#zoom").close();
+  $("#charts").dataset.tab = tab;
   $("#stats").replaceChildren();
   $("#charts").replaceChildren();
   $(".ranges").hidden = tab === 2;
@@ -717,8 +669,8 @@ function render() {
     "Dated entries",
   );
   progress();
-  calendar();
   mix();
+  calendar();
   const shift = info.shift;
   if (period)
     card(
@@ -750,7 +702,7 @@ function render() {
       : Math.min(info.early, info.late) < 5
         ? "Each half of the period needs at least five records."
         : "All genre shares stayed within one percentage point.",
-    !period,
+    false,
   );
 }
 function controls(selector, change) {
@@ -794,7 +746,7 @@ function useSource(isSample) {
   }
   demo = isSample;
   ({ rows, duels } = demo ? example : personal);
-  genreFilter = null;
+  genreFilter = [];
   render();
 }
 $("#personal").onclick = () =>
@@ -1249,176 +1201,4 @@ function historyLog() {
   filter.on("change", update);
   more.on("click", page);
   update();
-}
-
-function ratingMap() {
-  const el = card(
-    "Rating radar",
-    "The mint outline shows your selection. Each ring adds two points. Faint lines show up to 100 other profiles.",
-    true,
-  );
-  const menu = el
-    .select(".title")
-    .append("select")
-    .attr("aria-label", "Map records");
-  const sets = [rows.filter((r) => r.axes), events.filter((r) => r.axes)];
-  menu.append("option").text("Current titles · all dates");
-  menu.append("option").text("Reviews · selected period");
-  const body = el.append("div");
-  function show() {
-    body.selectAll("*").remove();
-    const points = sets[menu.node().selectedIndex];
-    if (!points.length) {
-      body.append("p").text("Rate all four categories to see a profile.");
-      return;
-    }
-    const names = ["Art", "Story", "Characters", "World"];
-    const layout = body.append("div").attr("class", "radar-layout");
-    const plot = layout.append("div").attr("class", "radar-plot");
-    const side = layout.append("div").attr("class", "radar-info");
-    const pick = side.append("select").attr("aria-label", "Inspect scores");
-    pick
-      .selectAll("option")
-      .data(points)
-      .join("option")
-      .text(
-        (d) =>
-          d.title +
-          (d.date
-            ? " · " +
-              date(d.date) +
-              (d.coverage
-                ? " · " + d.coverage
-                : d.ch !== null
-                  ? " · Ch. " + d.ch
-                  : "")
-            : ""),
-      );
-    const mean = side.append("div").attr("class", "radar-mean");
-    const metrics = side
-      .selectAll(".axis-value")
-      .data(names)
-      .join("div")
-      .attr("class", "axis-value");
-    metrics.append("span").text((d) => d);
-    metrics.append("strong");
-    const toggle = side
-      .append("button")
-      .attr("aria-pressed", "true")
-      .text("Hide other profiles");
-    const width = plot.node().clientWidth;
-    const radius = Math.max(62, Math.min(164, (width - 58) / 2));
-    const h = 2 * radius + 96;
-    const [s] = svg(plot, h);
-    const g = s
-      .append("g")
-      .attr("transform", "translate(" + width / 2 + "," + h / 2 + ")");
-    const directions = [
-      [1, 0],
-      [0, -1],
-      [-1, 0],
-      [0, 1],
-    ];
-    const coords = (values) =>
-      directions.map(([x, y], i) => [
-        (x * radius * values[i]) / 10,
-        (y * radius * values[i]) / 10,
-      ]);
-    const line = d3.line().curve(d3.curveLinearClosed);
-    for (let i = 10; i >= 2; i -= 2) {
-      g.append("path")
-        .attr("d", line(coords(Array(4).fill(i))))
-        .attr("fill", i % 4 ? "#1a2434" : "#16202e")
-        .attr("stroke", "#36455b");
-    }
-    for (const [i, [x, y]] of directions.entries()) {
-      g.append("line")
-        .attr("x2", radius * x)
-        .attr("y2", radius * y)
-        .attr("stroke", "#40516a");
-      g.append("text")
-        .attr("text-anchor", x === 1 ? "end" : x === -1 ? "start" : "middle")
-        .attr("x", x * (radius + 18))
-        .attr("y", y ? y * (radius + 31) + 4 : -29)
-        .style("fill", "#d2daea")
-        .style("font-weight", "600")
-        .text(names[i]);
-    }
-    // Keep the background mesh bounded even when thousands of reviews are available.
-    const profiles = points.filter(
-      (_, i) => i % Math.ceil(points.length / 100) === 0,
-    );
-    const mesh = g
-      .append("g")
-      .attr("fill", "none")
-      .attr("stroke-width", 1)
-      .attr(
-        "stroke-opacity",
-        Math.min(0.45, 2.7 / Math.sqrt(profiles.length * 3)),
-      );
-    mesh
-      .selectAll("path")
-      .data(profiles)
-      .join("path")
-      .attr("d", (d) => line(coords(d.axes)))
-      .attr("stroke", (_, i) =>
-        d3.interpolateRgb(
-          "#688afa",
-          "#cb89fc",
-        )(i / Math.max(1, profiles.length - 1)),
-      );
-    const shape = g
-      .append("path")
-      .attr("stroke", colors[0])
-      .attr("stroke-width", 2)
-      .attr("fill", "#65e1ce23");
-    const markers = g
-      .selectAll(".point")
-      .data(directions)
-      .join("g")
-      .attr("class", "point");
-    markers
-      .append("circle")
-      .attr("fill", "#13262e")
-      .attr("stroke", colors[0])
-      .attr("r", 14);
-    markers
-      .append("text")
-      .attr("text-anchor", "middle")
-      .attr("dy", ".34em")
-      .style("font-size", "10px")
-      .style("fill", "#cafff6");
-    toggle.on("click", () => {
-      const on = toggle.attr("aria-pressed") !== "true";
-      mesh.attr("visibility", on ? "visible" : "hidden");
-      toggle
-        .attr("aria-pressed", String(on))
-        .text(on ? "Hide other profiles" : "Show other profiles");
-    });
-    function inspect() {
-      const d = points[pick.node().selectedIndex];
-      mean.text(fmt(d3.mean(d.axes)) + " / 10");
-      metrics.select("strong").text((_, i) => d.axes[i]);
-      mesh.selectAll("path").attr("display", (p) => (p === d ? "none" : null));
-      const xy = coords(d.axes);
-      shape.attr("d", line(xy));
-      markers.attr(
-        "transform",
-        ([x, y], i) =>
-          "translate(" +
-          x * Math.max(22, Math.abs(xy[i][0])) +
-          "," +
-          y * Math.max(22, Math.abs(xy[i][1])) +
-          ")",
-      );
-      markers
-        .select("circle")
-        .attr("r", (_, i) => (String(d.axes[i]).length > 3 ? 15 : 13));
-      markers.select("text").text((_, i) => d.axes[i]);
-    }
-    pick.on("change", inspect);
-    inspect();
-  }
-  menu.on("change", show);
-  show();
 }
