@@ -744,14 +744,18 @@ section:has(> .title:only-child) details p {
   width: min(740px, 95vw);
   padding: 16px;
 }
-#zoom[open] {
-  animation: open 0.23s ease-out;
+.motion {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
 }
-@keyframes open {
-  from {
-    transform: scale(0.84);
-    opacity: 0.35;
-  }
+.motion select {
+  padding: 5px 7px;
+}
+#zoom {
+  transform-origin: center;
 }
 #zoom .scores button {
   margin: 4px 6px 0 0;
@@ -853,10 +857,5 @@ section:has(> .title:only-child) details p {
   }
   details p {
     left: -110px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  #zoom[open] {
-    animation: none;
   }
 }

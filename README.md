@@ -11,9 +11,15 @@ A standalone, read-only companion to Clean Tracker. Start with synthetic sample 
 
 The date window ends in the latest recorded month. Undated totals cannot establish reading history. Scores average available art, story, characters and world scores on a 0–10 scale.
 
+## Motion
+
+Use **Motion** in the dashboard header. Full animates each view as it opens, unfolds the radar and its comparison, and moves the scatter plot from its tile into the enlarged view. Tap a genre to follow its branch, or switch between Tiles and Rings and change the investment metric mid-transition. Subtle shortens the timing and removes the stagger and dialog movement. Off applies the end state immediately and uses discrete steps during playback. The dashboard follows the device’s reduced-motion setting by default. A manual choice lasts until the page reloads or that setting changes.
+
 ## Development
 
 Serve this folder with `python -m http.server` or open index.html directly. Run `node --test engine.test.js`. Data normalization and fixtures live in engine.js. The renderer in app.js and visuals.js uses vendored D3 v7.9.0 (see D3-LICENSE). GitHub Pages serves main at the repository root.
+
+For browser motion checks, serve on port 8000 and run `python tests/motion.py` with Python Playwright and Chromium installed. The test samples actual SVG geometry across frames.
 
 Chart references include Observable’s [population shares](https://observablehq.com/@d3/u-s-population-by-state-1790-1990) and [area chart with missing data](https://observablehq.com/@d3/area-chart-missing-data/2).
 

@@ -8,7 +8,7 @@
       content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'"
     />
     <title>Tracker Insights</title>
-    <link rel="stylesheet" href="style.css?v=8" />
+    <link rel="stylesheet" href="style.css?v=9" />
     <link rel="icon" href="data:," />
   </head>
   <body>
@@ -43,6 +43,14 @@
         </div>
         <div id="source"></div>
         <span id="sample-note" hidden>Simulated year · 96 duels</span>
+        <label class="motion"
+          >Motion
+          <select id="motion">
+            <option value="full">Full</option>
+            <option value="subtle">Subtle</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
         <div class="ranges">
           <button>3M</button><button>6M</button
           ><button aria-pressed="true">12M</button><button>All</button>
@@ -65,9 +73,9 @@
     </dialog>
     <div id="tip" hidden></div>
     <script src="d3.min.js"></script>
-    <script src="engine.js?v=8"></script>
+    <script src="engine.js?v=9"></script>
     <dialog id="zoom" aria-label="Score distribution"></dialog>
-    <script src="visuals.js?v=8"></script>
-    <script src="app.js?v=8"></script>
+    <script src="visuals.js?v=9"></script>
+    <script src="app.js?v=9"></script>
   </body>
 </html>

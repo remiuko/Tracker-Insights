@@ -260,7 +260,7 @@ function progress() {
     play.text("Ⅱ  Pause");
     function tick(now) {
       const v = Math.min(1000, Math.max(0, (now - offset) / 8));
-      draw(v);
+      draw(motionEnabled() ? v : Math.floor(v / 100) * 100);
       if (v < 1000) frame = requestAnimationFrame(tick);
       else stop();
     }
@@ -590,6 +590,11 @@ function taste() {
   );
 }
 function render() {
+  for (const node of [...animations.keys()]) stopMotion(node);
+  renderDashboard();
+  revealCharts();
+}
+function renderDashboard() {
   cancelAnimationFrame(frame);
   frame = null;
   hide();
@@ -881,7 +886,7 @@ function rankingRace(scores, clash) {
     row.append("b");
     return row;
   }
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
   let phase = 0,
     paint;
   function between(i) {
@@ -1038,8 +1043,8 @@ function rankingRace(scores, clash) {
   slider.on("input", () => {
     stop();
     const v = +slider.property("value");
-    draw(reduced.matches ? Math.round(v) : Math.floor(v));
-    if (!reduced.matches && v > index) {
+    draw(!motionEnabled() ? Math.round(v) : Math.floor(v));
+    if (motionEnabled() && v > index) {
       phase = v - index;
       paint = between(index);
       paint(phase);
@@ -1062,7 +1067,7 @@ function rankingRace(scores, clash) {
         if (index === frames.length - 1) return stop();
       }
       phase += elapsed / durations[index];
-      if (!reduced.matches) {
+      if (motionEnabled()) {
         if (!paint) paint = between(index);
         paint(phase);
       }

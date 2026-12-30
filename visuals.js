@@ -1,5 +1,66 @@
+// Use one clock per chart so all its marks move together. A repeated tap
+// starts from the last painted frame, even while reversing a transition.
+const deviceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const motionMenu = document.querySelector("#motion");
+const animations = new Map();
+const fullMotion = () => motionMenu.value === "full";
+const motionEnabled = () => motionMenu.value !== "off";
 const motion = (ms) =>
-  matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ms;
+  fullMotion() ? ms : motionMenu.value === "subtle" ? ms * 0.42 : 0;
+const clampPhase = (t) => Math.max(0, Math.min(1, t));
+function stopMotion(node, finish = false) {
+  const running = animations.get(node);
+  if (!running) return;
+  running.clock.stop();
+  animations.delete(node);
+  if (finish) running.paint(1);
+}
+function tween(node, ms, paint) {
+  stopMotion(node);
+  const duration = motion(ms);
+  if (!duration) return paint(1);
+  paint(0);
+  const clock = d3.timer((elapsed) => {
+    if (!node.isConnected) return stopMotion(node);
+    if (elapsed >= duration) return stopMotion(node, true);
+    paint(elapsed / duration);
+  });
+  animations.set(node, { clock, paint });
+}
+function settleMotion() {
+  for (const node of [...animations.keys()]) stopMotion(node, true);
+}
+function followDevice() {
+  motionMenu.value = deviceMotion.matches ? "off" : "full";
+  settleMotion();
+}
+followDevice();
+deviceMotion.addEventListener("change", followDevice);
+motionMenu.addEventListener("change", settleMotion);
+
+function revealCharts() {
+  const charts = document.getElementById("charts");
+  const panels = [...charts.children];
+  const stagger = fullMotion() ? 0.09 : 0;
+  const plots = panels.map((panel) =>
+    panel.querySelector("svg.chart, .race, .log, svg"),
+  );
+  tween(charts, 880, (t) => {
+    panels.forEach((panel, i) => {
+      const k = d3.easeCubicOut(
+        clampPhase((t - stagger * Math.min(i, 4)) / 0.64),
+      );
+      panel.style.opacity = k === 1 ? "" : String(0.18 + 0.82 * k);
+      panel.style.transform =
+        k === 1 || !fullMotion() ? "" : "translateY(" + (1 - k) * 10 + "px)";
+      // Taste and the two profile plots have their own geometry transitions.
+      const plot = plots[i];
+      if (plot && tab !== 2 && !(tab === 1 && i < 2))
+        plot.style.clipPath =
+          k === 1 || !fullMotion() ? "" : "inset(0 " + 100 * (1 - k) + "% 0 0)";
+    });
+  });
+}
 const categories = ["Art", "Story", "Characters", "World"];
 function control(host, label, options, change) {
   const menu = host.append("select").attr("aria-label", label);
@@ -69,7 +130,7 @@ function genreWheel() {
   press(centre, () => draw(genreFilter.slice(0, -1)));
   function draw(path) {
     hide();
-    const deeper = path.length > genreFilter.length;
+    const previous = genreFilter;
     genreFilter = path;
     const items = rows.filter((r) => path.every((n) => r.genres.includes(n)));
     const root = genreTree(items, path);
@@ -127,26 +188,17 @@ function genreWheel() {
       .on("click", (_, d) => draw(path.slice(0, path.indexOf(d) + 1)));
     count.text(items.length);
     back.text(path.length ? "↶ Back" : "titles");
-    const duration = motion(640);
     const anchor = old.find((d) => d.key === JSON.stringify(path));
+    const returning = sectors.find((d) => d.key === JSON.stringify(previous));
     const join = arcs.selectAll("path").data(sectors, (d) => d.key);
-    join
+    const leaving = join
       .exit()
-      .interrupt()
       .style("pointer-events", "none")
-      .transition()
-      .duration(duration * 0.6)
-      .attr("opacity", 0)
-      .remove();
+      .attr("tabindex", -1);
     const active = join
       .enter()
       .append("path")
-      .each(function (d) {
-        const a = anchor ? (anchor.a + anchor.b) / 2 : (d.a + d.b) / 2;
-        this.shape = { a, b: a, r: deeper ? hub : R, R: deeper ? hub : R };
-      })
       .merge(join)
-      .interrupt()
       .style("pointer-events", "auto")
       .attr("aria-label", (d) => d.name + " · " + d.items.length)
       .attr("fill", (d) => scale(d.name));
@@ -162,32 +214,13 @@ function genreWheel() {
     tip(active, (d) =>
       d.leaf ? d.name : d.path.join(" › ") + " · " + d.items.length + " titles",
     );
-    active
-      .transition()
-      .duration(duration)
-      .attr("opacity", (d) => 1 - d.level * 0.16)
-      .attrTween("d", function (d) {
-        const { a, b, r, R } = d,
-          interp = d3.interpolate(this.shape, { a, b, r, R });
-        return (t) => arc((this.shape = interp(t)));
-      });
-    labels.selectAll("*").remove();
-    labels
+    const text = labels
       .selectAll("text")
-      .data(sectors.filter((d) => (d.b - d.a) * d.r > 14))
+      .data(
+        sectors.filter((d) => (d.b - d.a) * d.r > 14),
+        (d) => d.key,
+      )
       .join("text")
-      .attr("transform", (d) => {
-        const angle = ((d.a + d.b) * 90) / Math.PI - 90;
-        return (
-          "rotate(" +
-          angle +
-          ") translate(" +
-          (d.r + d.R) / 2 +
-          ",0) rotate(" +
-          (angle > 90 ? 180 : 0) +
-          ")"
-        );
-      })
       .attr("text-anchor", "middle")
       .attr("dy", ".34em")
       .style("fill", "#09111d")
@@ -196,12 +229,66 @@ function genreWheel() {
         d.name.length > (d.R - d.r) / 6
           ? d.name.slice(0, Math.floor((d.R - d.r) / 6) - 1) + "…"
           : d.name,
-      )
-      .attr("opacity", 0)
-      .transition()
-      .delay(duration * 0.65)
-      .duration(duration * 0.35)
-      .attr("opacity", 1);
+      );
+    const captions = new Map(text.nodes().map((n) => [n.__data__.key, n]));
+    const tracks = [];
+    function track(node, d, exit) {
+      const mid = anchor ? (anchor.b + anchor.a) / 2 : (d.a + d.b) / 2;
+      const from = node.shape || { a: mid, b: mid, r: hub, R: hub, alpha: 0 };
+      const to = { a: d.a, b: d.b, r: d.r, R: d.R, alpha: 1 - d.level * 0.16 };
+      if (exit) {
+        // Fold siblings towards the nearest boundary of the focused arc.
+        const target =
+          anchor === d
+            ? mid
+            : returning
+              ? (returning.a + returning.b) / 2
+              : anchor && d.a < anchor.a
+                ? 0
+                : 2 * Math.PI;
+        to.a = to.b = target;
+        to.r = to.R = returning ? returning.R : hub;
+        to.alpha = 0;
+      }
+      const delay = !exit && fullMotion() ? d.level * 0.065 : 0;
+      const interpolate = d3.interpolateObject(from, to);
+      const caption = captions.get(d.key);
+      tracks.push((t) => {
+        const k = d3.easeCubicInOut(
+          clampPhase((t - delay) / (exit ? 0.63 : 1 - delay)),
+        );
+        const shape = (node.shape = interpolate(k));
+        node.setAttribute("d", arc(shape));
+        node.setAttribute("opacity", shape.alpha);
+        if (!caption) return;
+        const angle = ((shape.a + shape.b) * 90) / Math.PI - 90;
+        caption.setAttribute(
+          "transform",
+          "rotate(" +
+            angle +
+            ") translate(" +
+            (shape.r + shape.R) / 2 +
+            ",0) rotate(" +
+            (angle > 90 ? 180 : 0) +
+            ")",
+        );
+        caption.setAttribute(
+          "opacity",
+          clampPhase(((shape.b - shape.a) * shape.r - 6) / 8) *
+            clampPhase((shape.R - shape.r) / 24),
+        );
+      });
+    }
+    active.each(function (d) {
+      track(this, d, false);
+    });
+    leaving.each(function (d) {
+      track(this, d, true);
+    });
+    tween(s.node(), old.length ? 1120 : 920, (t) => {
+      for (const paint of tracks) paint(t);
+      if (t === 1) leaving.remove();
+    });
     old = sectors;
     list.selectAll("*").remove();
     const entries = list
@@ -239,16 +326,62 @@ function investment() {
     .on("click", () => {
       radial = !radial;
       toggle.text(radial ? "▦ Tiles" : "◎ Rings");
-      animate();
+      draw(true);
     });
   const box = el.append("div");
   const palette = d3.scaleOrdinal(
     ["Reading", "Completed", "Dropped", "Backlog", "On hold", "Unknown"],
     colors,
   );
-  let animate = () => {};
-  function draw() {
-    box.selectAll("*").remove();
+  const [s, w, h] = svg(box, Math.min(356, el.node().clientWidth - 22));
+  s.style("overflow", "hidden");
+  const radius = Math.min(w, h) / 2 - 3;
+  const leaves = s.append("g"),
+    rings = s
+      .append("g")
+      .attr("transform", "translate(" + w / 2 + "," + h / 2 + ")");
+  const total = rings
+    .append("text")
+    .attr("text-anchor", "middle")
+    .attr("dy", ".32em");
+  const names = s.append("g").style("pointer-events", "none");
+  const note = box
+    .append("p")
+    .attr("class", "readout")
+    .attr("aria-live", "polite");
+  const key = box.append("div").attr("class", "legend");
+  const unit = () => ["chapters", "logged days", "reviews"][metric];
+  const outline = d3.line().curve(d3.curveLinearClosed);
+
+  // Bend the two horizontal edges into concentric arcs in a local coordinate
+  // system. Rotate that frame as it travels so the edges never swap sides.
+  function polygon({ x, y, width, height, angle, span, inner, mix }) {
+    if (!mix)
+      return (
+        "M" + x + "," + y + "h" + width + "v" + height + "h" + -width + "Z"
+      );
+    const steps = Math.max(1, Math.ceil((span * radius) / 22));
+    const rotation = angle * mix;
+    const cos = Math.cos(rotation),
+      sin = Math.sin(rotation);
+    const cx = (x + width / 2) * (1 - mix) + (w / 2) * mix,
+      cy = (y + height / 2) * (1 - mix) + (h / 2) * mix;
+    const pts = [];
+    for (const outer of [true, false]) {
+      const r = outer ? radius : inner;
+      for (let k = 0; k <= steps; k++) {
+        const f = (outer ? k / steps : 1 - k / steps) - 0.5;
+        const dx = f * width * (1 - mix) + Math.sin(span * f) * r * mix;
+        const dy =
+          (outer ? -0.5 : 0.5) * height * (1 - mix) -
+          Math.cos(span * f) * r * mix;
+        pts.push([cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]);
+      }
+    }
+    return outline(pts);
+  }
+  function draw(switching = false) {
+    hide();
     const data = rows
       .flatMap((r) => {
         if (metric === 0)
@@ -279,7 +412,14 @@ function investment() {
       })
       .filter((d) => d.value > 0);
     toggle.property("disabled", !data.length);
-    if (!data.length) return empty(box);
+    box.selectAll(".empty").remove();
+    s.style("display", data.length ? null : "none");
+    if (!data.length) {
+      stopMotion(s.node(), true);
+      key.selectAll("*").remove();
+      note.text("");
+      return empty(box);
+    }
     const groups = metric
       ? d3.group(
           data,
@@ -291,8 +431,7 @@ function investment() {
       .hierarchy(groups)
       .sum((d) => d.value || 0)
       .sort((a, b) => b.value - a.value);
-    const [s, w, h] = svg(box, Math.min(356, el.node().clientWidth - 22));
-    const radius = Math.min(w, h) / 2 - 3;
+
     d3.treemap().size([w, h]).paddingInner(2)(root);
     const tiles = root.leaves();
     const titles = metric
@@ -301,112 +440,177 @@ function investment() {
     for (const d of titles) d.bounds = [d.x0, d.y0, d.x1, d.y1];
     for (const d of tiles) d.rect = [d.x0, d.y0, d.x1, d.y1];
     d3.partition().size([2 * Math.PI, 3])(root);
-    // Match perimeter points along corresponding edges to morph each individual tile.
-    function polygon(d, t) {
-      const [x, y, X, Y] = d.rect,
-        pts = [];
-      for (const outer of [false, true]) {
-        for (let i = 0; i <= 24; i++) {
-          const f = outer ? 1 - i / 24 : i / 24,
-            theta = d.x0 + (d.x1 - d.x0) * f;
-          const r = radius * (outer ? 1 : metric ? 0.7 : 0.53);
-          pts.push([
-            (x + (X - x) * f) * (1 - t) + (w / 2 + Math.sin(theta) * r) * t,
-            (outer ? Y : y) * (1 - t) + (h / 2 - Math.cos(theta) * r) * t,
-          ]);
-        }
-      }
-      return "M" + pts.join("L") + "Z";
-    }
     const label = (d) =>
-      d.data.r.title +
-      (d.data.period ? " · " + d.data.period : "") +
-      " · " +
-      d.data.r.status +
-      " · " +
-      d.value +
-      " " +
-      ["chapters", "logged days", "reviews"][metric];
-    const note = box
-      .append("p")
-      .attr("class", "readout")
-      .attr("aria-live", "polite")
-      .text(
-        d3.format(",.2~f")(root.value) +
-          " " +
-          ["chapters", "title-days", "reviews"][metric] +
-          " · " +
-          titles.length +
-          " titles",
-      );
-    const paths = s
-      .append("g")
-      .selectAll("path")
-      .data(tiles)
-      .join("path")
+      [d.data.r.title, d.data.period, d.data.r.status, d.value + " " + unit()]
+        .filter(Boolean)
+        .join(" · ");
+    note.text(
+      d3.format(",.2~f")(root.value) +
+        " " +
+        (metric === 1 ? "title-days" : unit()) +
+        " · " +
+        titles.length +
+        " titles",
+    );
+    key
+      .selectAll("span")
+      .data(root.children)
+      .join("span")
+      .style("--c", (d) => palette(d.data[0]))
+      .text((d) => d.data[0] + " · " + d3.format(".0%")(d.value / root.value));
+    const tracks = [];
+    // The largest month inherits the title tile when changing granularity.
+    // Other months expand from (or fold into) their own title.
+    const tileKey = (d) =>
+      d.data.r.id +
+      ":" +
+      (d.depth === 2 || d === d.parent.children[0] ? "main" : d.data.period);
+    const origin = new Map();
+    leaves.selectAll("path").each(function (d) {
+      if (this.shape && !origin.has(d.data.r.id))
+        origin.set(d.data.r.id, this.shape);
+    });
+    const destinations = new Map();
+    const join = leaves.selectAll("path").data(tiles, tileKey);
+    const paths = join
+      .enter()
+      .append("path")
       .attr("stroke", "#101622")
       .attr("stroke-width", 0.9)
-      .attr("fill", (d) =>
-        d3.interpolateRgb(
+      .merge(join)
+      .style("pointer-events", "auto")
+      .attr("aria-label", label);
+    tip(paths, label);
+    press(paths, (_, d) => note.text(label(d)));
+    const collapsed = (p) => ({
+      ...p,
+      x: p.x + p.width / 2,
+      y: p.y + p.height / 2,
+      width: 0,
+      height: 0,
+      span: 0,
+      alpha: 0,
+    });
+    function move(node, to, from, delay, exit = false) {
+      const interpolate = d3.interpolateObject(from, to);
+      tracks.push((t) => {
+        const k = d3.easeCubicInOut(
+          clampPhase((t - delay) / (exit ? 0.65 : 0.78)),
+        );
+        if (k === 0 && node.shape) return;
+        const shape = (node.shape = interpolate(k));
+        node.setAttribute("d", polygon(shape));
+        node.setAttribute("fill", shape.colour);
+        node.setAttribute("opacity", shape.alpha);
+      });
+    }
+    paths.each(function (d, i) {
+      const [x, y, X, Y] = d.rect;
+      const to = {
+        x,
+        y,
+        width: X - x,
+        height: Y - y,
+        angle: (d.x0 + d.x1) / 2,
+        span: d.x1 - d.x0,
+        mix: +radial,
+        inner: radius * (metric ? 0.7 : 0.53),
+        alpha: 1,
+        colour: d3.interpolateRgb(
           palette(d.data.r.status),
           "#131821",
         )(
           0.08 +
             (0.34 * d.parent.children.indexOf(d)) / d.parent.children.length,
         ),
-      )
-      .attr("aria-label", label);
-    tip(paths, label);
-    press(paths, (_, d) => note.text(label(d)));
-    const inner = s
-      .append("g")
-      .attr("transform", "translate(" + w / 2 + "," + h / 2 + ")");
-    const hubs = inner
+      };
+      if (!destinations.has(d.data.r.id)) destinations.set(d.data.r.id, to);
+      if (to.angle > Math.PI) to.angle -= 2 * Math.PI;
+      const from = this.shape || collapsed(origin.get(d.data.r.id) || to);
+      // Reordering months near the bottom seam should take the short way.
+      if (radial && Math.abs(to.angle - from.angle) > Math.PI)
+        to.angle +=
+          2 * Math.PI * Math.round((from.angle - to.angle) / (2 * Math.PI));
+      if (!radial && from.mix === 1 && Math.abs(from.angle) > Math.PI)
+        from.angle = Math.atan2(Math.sin(from.angle), Math.cos(from.angle));
+      move(this, to, from, fullMotion() ? (0.22 * i) / tiles.length : 0);
+    });
+    const leaving = join
+      .exit()
+      .attr("tabindex", -1)
+      .style("pointer-events", "none");
+    leaving.each(function (d) {
+      move(
+        this,
+        collapsed(destinations.get(d.data.r.id) || this.shape),
+        this.shape,
+        0,
+        true,
+      );
+    });
+    const hubArc = d3.arc();
+    const bands = rings
       .selectAll("path")
-      .data(root.children)
-      .join("path")
-      .attr(
-        "d",
-        d3
-          .arc()
-          .startAngle((d) => d.x0)
-          .endAngle((d) => d.x1)
-          .innerRadius(radius * 0.25)
-          .outerRadius(radius * 0.53 - 1),
+      .data(radial ? [...root.children, ...(metric ? titles : [])] : [], (d) =>
+        d.depth === 1 ? "s" + d.data[0] : "t" + d.data[0].id,
+      );
+    const hubs = bands
+      .enter()
+      .append("path")
+      .attr("stroke", "#131821")
+      .merge(bands)
+      .attr("fill", (d) =>
+        d.depth === 1
+          ? palette(d.data[0])
+          : d3.interpolateRgb(palette(d.data[0].status), "#131821")(0.18),
       )
-      .attr("fill", (d) => palette(d.data[0]))
-      .attr("stroke", "#131821");
-    tip(hubs, (d) => d.data[0] + " · " + d.value);
-    inner
-      .append("text")
-      .attr("text-anchor", "middle")
-      .attr("dy", ".32em")
-      .text(d3.format(".3~s")(root.value));
-    if (metric) {
-      const middle = inner
-        .selectAll(".monthGroup")
-        .data(titles)
-        .join("path")
-        .attr("class", "monthGroup")
-        .attr(
-          "d",
-          d3
-            .arc()
-            .startAngle((d) => d.x0)
-            .endAngle((d) => d.x1)
-            .innerRadius(radius * 0.53)
-            .outerRadius(radius * 0.7),
-        )
-        .attr("fill", (d) =>
-          d3.interpolateRgb(palette(d.data[0].status), "#131821")(0.18),
-        )
-        .attr("stroke", "#131821");
-      tip(middle, (d) => d.data[0].title + " · " + d.value);
-      press(middle, (_, d) => note.text(d.data[0].title + " · " + d.value));
+      .style("pointer-events", "auto");
+    const hubLabel = (d) =>
+      (d.depth === 1 ? d.data[0] : d.data[0].title) +
+      " · " +
+      d.value +
+      " " +
+      unit();
+    tip(hubs, hubLabel);
+    press(hubs.attr("aria-label", hubLabel), (_, d) => note.text(hubLabel(d)));
+    const fading = bands
+      .exit()
+      .attr("tabindex", -1)
+      .style("pointer-events", "none");
+    function band(node, d, exit) {
+      const innerRadius = radius * (d.depth === 1 ? 0.25 : 0.53);
+      const folded = {
+        startAngle: d.x0,
+        endAngle: d.x1,
+        innerRadius,
+        outerRadius: innerRadius,
+        alpha: 0,
+      };
+      const to = exit
+        ? folded
+        : {
+            ...folded,
+            outerRadius: d.depth === 1 ? radius * 0.53 - 1 : radius * 0.7,
+            alpha: 1,
+          };
+      const interpolate = d3.interpolateObject(node.band || folded, to);
+      tracks.push((t) => {
+        const k = d3.easeCubicInOut(
+          clampPhase(exit ? t * 1.7 : (t - 0.18) / 0.82),
+        );
+        node.band = interpolate(k);
+        node.setAttribute("opacity", node.band.alpha);
+        node.setAttribute("d", hubArc(node.band));
+      });
     }
-    const names = s
-      .append("g")
-      .style("pointer-events", "none")
+    hubs.each(function (d) {
+      band(this, d, false);
+    });
+    fading.each(function (d) {
+      band(this, d, true);
+    });
+    total.text(d3.format(".3~s")(root.value));
+    names
       .selectAll("text")
       .data(
         titles.filter(
@@ -424,32 +628,15 @@ function investment() {
         const n = Math.floor((d.bounds[2] - d.bounds[0] - 12) / 7);
         return title.length > n ? title.slice(0, n - 1) + "…" : title;
       });
-    box
-      .append("div")
-      .attr("class", "legend")
-      .selectAll("span")
-      .data(root.children)
-      .join("span")
-      .style("--c", (d) => palette(d.data[0]))
-      .text((d) => d.data[0] + " · " + d3.format(".0%")(d.value / root.value));
-    let moment = +radial;
-    function paint(t) {
-      moment = t;
-      paths.attr("d", (d) => polygon(d, t));
-      names.attr("opacity", Math.max(0, 1 - t * 6));
-      inner
-        .attr("opacity", t)
-        .style("pointer-events", t === 1 ? "auto" : "none");
-    }
-    paint(moment);
-    animate = () => {
-      const interp = d3.interpolateNumber(moment, +radial);
-      s.interrupt()
-        .transition()
-        .duration(motion(940))
-        .ease(d3.easeCubicInOut)
-        .tween("layout", () => (t) => paint(interp(t)));
-    };
+    tween(s.node(), switching ? 1450 : 1050, (t) => {
+      for (const paint of tracks) paint(t);
+      total.attr("opacity", radial ? clampPhase((t - 0.65) / 0.35) : 0);
+      names.attr("opacity", radial ? 0 : clampPhase((t - 0.78) / 0.22));
+      if (t === 1) {
+        leaving.remove();
+        fading.remove();
+      }
+    });
   }
   draw();
 }
@@ -472,6 +659,8 @@ function ratingMap() {
     show,
   );
   function show() {
+    for (const n of animations.keys())
+      if (body.node().contains(n) || grid.node().contains(n)) stopMotion(n);
     body.selectAll("*").remove();
     grid.selectAll("*").remove();
     const records = source.node().selectedIndex
@@ -528,7 +717,7 @@ function ratingMap() {
           ),
           10,
         ];
-        function plot(host, big) {
+        function plot(host, big, collapse) {
           const width = host.node().clientWidth,
             height = big ? Math.min(420, innerHeight * 0.52) : 120;
           const s = host
@@ -580,7 +769,26 @@ function ratingMap() {
               );
           }
           paint(x, y);
-          if (!big) return;
+          if (!big) {
+            // Reveal by x position, with the rows offset to keep the six
+            // distributions readable as a sequence.
+            const nodes = dots.nodes();
+            const order = tile.node().parentNode.children.length;
+            const phases = nodes.map((n) =>
+              fullMotion()
+                ? (0.32 * n.cx.baseVal.value) / width + 0.04 * order
+                : 0,
+            );
+            tween(s.node(), 1280, (t) => {
+              nodes.forEach((node, index) => {
+                const phase = clampPhase((t - phases[index]) / 0.44);
+                node.setAttribute("r", 2.8 * d3.easeCubicOut(phase));
+                node.setAttribute("opacity", 0.72 * phase);
+              });
+            });
+            return;
+          }
+
           const zoom = d3
             .zoom()
             .scaleExtent([1, 12])
@@ -591,7 +799,7 @@ function ratingMap() {
             .on("zoom", (e) =>
               paint(e.transform.rescaleX(x), e.transform.rescaleY(y)),
             );
-          s.call(zoom);
+          s.call(zoom.duration(motion(300)));
           const caption = host
             .append("div")
             .attr("class", "readout")
@@ -625,7 +833,7 @@ function ratingMap() {
               .text(label)
               .on("click", (_, p) => {
                 focus(p);
-                $("#zoom").close();
+                collapse();
               });
           }
           press(dots.attr("aria-label", label), (_, d) => inspect(d));
@@ -646,16 +854,55 @@ function ratingMap() {
         }
         plot(tile, false);
         tile.on("click", () => {
-          const dialog = select("#zoom");
+          const dialog = select("#zoom"),
+            panel = dialog.node();
+          const from = tile.node().getBoundingClientRect();
+          panel.style.transform = panel.style.opacity = "";
           dialog.selectAll("*").remove();
           const head = dialog.append("div").attr("class", "title");
           head.append("h3").text(title);
-          head
-            .append("button")
-            .text("Close")
-            .on("click", () => dialog.node().close());
-          dialog.node().showModal();
-          plot(dialog.append("div"), true);
+          head.append("button").text("Close").on("click", collapse);
+          panel.showModal();
+          plot(dialog.append("div"), true, collapse);
+          panel.scrollTop = 0;
+          const to = panel.getBoundingClientRect();
+          // The dialog moves from the tile's actual position, including
+          // when the dashboard is embedded or scrolled.
+          const dx = from.left + from.width / 2 - to.left - to.width / 2;
+          const dy = from.top + from.height / 2 - to.top - to.height / 2;
+          let progress = 0,
+            closing = false;
+          function position(k) {
+            progress = k;
+            const f = 1 - k;
+            panel.style.transform =
+              f && fullMotion()
+                ? "translate(" +
+                  dx * f +
+                  "px," +
+                  dy * f +
+                  "px) scale(" +
+                  (k + (f * from.width) / to.width) +
+                  "," +
+                  (k + (f * from.height) / to.height) +
+                  ")"
+                : "";
+            panel.style.opacity = f ? String(0.08 + 0.92 * k) : "";
+          }
+          function collapse() {
+            if (closing) return;
+            closing = true;
+            const current = progress;
+            tween(panel, 420, (t) => {
+              position(current * (1 - d3.easeCubicInOut(t)));
+              if (t === 1) panel.close();
+            });
+          }
+          panel.oncancel = (e) => {
+            e.preventDefault();
+            collapse();
+          };
+          tween(panel, 650, (t) => position(d3.easeCubicInOut(t)));
         });
       }
     if (!points.length) {
@@ -716,7 +963,7 @@ function ratingMap() {
         .attr("offset", "100%")
         .attr("stop-color", c)
         .attr("stop-opacity", 0.26);
-      const layer = g.append("g").attr("stroke", c);
+      const layer = g.append("g").attr("stroke", c).attr("display", "none");
       const mesh = layer
         .selectAll("path")
         .data(d3.range(1, 21))
@@ -778,25 +1025,43 @@ function ratingMap() {
         .classed("compared", (p) => p === b);
       [a, b].forEach((p, index) => {
         const { layer, mesh, dots } = layers[index];
-        layer.attr("display", p ? null : "none");
-        if (!p) return;
-        // Stagger the interior contour spacing by axis, preserving the measured perimeter.
-        mesh
-          .transition()
-          .duration(motion(520))
-          .attr("d", (v) =>
-            line(
-              coords(
-                p.axes.map((n, k) => n * Math.pow(v / 20, k % 2 ? 0.76 : 1.32)),
-              ),
-            ),
+        const node = layer.node();
+        if (node.profile === p) return;
+        node.profile = p;
+        layer.attr("display", null);
+        const target = p ? p.axes : [0, 0, 0, 0];
+        const paths = mesh.nodes(),
+          markers = dots.nodes();
+        // Keep the current vertex positions on the elements so a second
+        // selection can take over at any point in the unfolding mesh.
+        const contours = paths.map((path, n) => {
+          const v = (n + 1) / paths.length;
+          const end = coords(
+            target.map((score, k) => score * Math.pow(v, k % 2 ? 0.76 : 1.32)),
           );
-        const xy = coords(p.axes);
-        dots
-          .transition()
-          .duration(motion(520))
-          .attr("cx", (_, k) => xy[k][0])
-          .attr("cy", (_, k) => xy[k][1]);
+          return d3.interpolateArray(
+            path.vertices || coords([0, 0, 0, 0]),
+            end,
+          );
+        });
+        tween(node, p ? 1120 : 720, (t) => {
+          contours.forEach((interp, n) => {
+            const path = paths[n],
+              fraction = n / (paths.length - 1);
+            const delay = fullMotion()
+              ? 0.29 * (p ? fraction : 1 - fraction)
+              : 0;
+            const k = d3.easeCubicInOut(clampPhase((t - delay) / 0.71));
+            path.vertices = interp(k);
+            path.setAttribute("d", line(path.vertices));
+          });
+          const vertices = paths.at(-1).vertices;
+          markers.forEach((dot, i) => {
+            dot.setAttribute("cx", vertices[i][0]);
+            dot.setAttribute("cy", vertices[i][1]);
+          });
+          if (!p && t === 1) layer.attr("display", "none");
+        });
       });
     };
     update();
